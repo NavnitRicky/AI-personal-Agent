@@ -1,56 +1,75 @@
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5001';
 
+// "Failed to fetch" is what fetch() throws when the backend is not
+// reachable at all (not running, wrong port, crashed). Turn that into
+// a message the user can act on instead of a raw browser error.
+async function apiFetch(url, options) {
+  let res;
+  try {
+    res = await fetch(url, options);
+  } catch {
+    throw new Error(
+      `Cannot reach the backend at ${API_URL}. Start it first: in a terminal run "npm run dev:backend", wait for "Server is listening on port 5001", then try again.`
+    );
+  }
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    if (!res.ok) throw new Error(`Backend error (${res.status}). Is the backend running?`);
+  }
+  if (!res.ok) throw new Error(data.message || 'Backend request failed');
+  return data;
+}
+
+export async function checkBackendHealth() {
+  try {
+    const data = await apiFetch(`${API_URL}/api/health`);
+    return data.status === 'OK';
+  } catch {
+    return false;
+  }
+}
+
 export async function transcribeAudio(audioBlob) {
   const form = new FormData();
   form.append('audio', audioBlob, 'audio.webm');
-  const res = await fetch(`${API_URL}/api/voice/transcribe`, { method: 'POST', body: form });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.message || 'Transcription failed');
+  const data = await apiFetch(`${API_URL}/api/voice/transcribe`, { method: 'POST', body: form });
   return data.text;
 }
 
 export async function sendChatMessage(message, history = [], conversationId = null) {
-  const res = await fetch(`${API_URL}/api/voice/chat`, {
+  const data = await apiFetch(`${API_URL}/api/voice/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message, history, conversationId }),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.message || 'Chat failed');
   return data.reply;
 }
 
 // Saved chat history — stored on the backend in backend/data/history.json
 // (gitignored, never pushed to GitHub).
 export async function listConversations() {
-  const res = await fetch(`${API_URL}/api/history`);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.message || 'Could not load saved chats');
+  const data = await apiFetch(`${API_URL}/api/history`);
   return data.conversations;
 }
 
 export async function getConversation(id) {
-  const res = await fetch(`${API_URL}/api/history/${id}`);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.message || 'Could not load that chat');
+  const data = await apiFetch(`${API_URL}/api/history/${id}`);
   return data.conversation;
 }
 
 export async function saveConversation(conversation) {
-  const res = await fetch(`${API_URL}/api/history`, {
+  const data = await apiFetch(`${API_URL}/api/history`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(conversation),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.message || 'Could not save that chat');
   return data.conversation;
 }
 
 export async function deleteConversation(id) {
-  const res = await fetch(`${API_URL}/api/history/${id}`, { method: 'DELETE' });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.message || 'Could not delete that chat');
+  await apiFetch(`${API_URL}/api/history/${id}`, { method: 'DELETE' });
   return true;
 }
 

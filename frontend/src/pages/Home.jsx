@@ -10,6 +10,7 @@ import {
   getConversation,
   saveConversation,
   deleteConversation,
+  checkBackendHealth,
 } from '../services/apiService.js';
 import { speakWithBrowserVoice } from '../services/audioService.js';
 
@@ -30,16 +31,26 @@ export default function Home() {
   const [conversations, setConversations] = useState([]);
   const [currentId, setCurrentId] = useState(() => newConversationId());
   const [textInput, setTextInput] = useState('');
+  const [handsFree, setHandsFree] = useState(false);
+  const [backendOnline, setBackendOnline] = useState(true);
   const pressStartedAtRef = useRef(0);
-  const { isRecording, startRecording, stopRecording } = useVoice();
+  // Guards against double-sends: the same voice message or text must
+  // never be sent twice, even if a button / release event fires twice.
+  const sendingRef = useRef(false);
+  const releaseRef = useRef(false);
+  const { isRecording, startRecording, stopRecording, startAutoListen, stopAutoListen } = useVoice();
   const isBusy = status === 'thinking' || status === 'speaking' || isRecording;
   // Mic button must NOT be disabled while recording: a disabled button
   // never fires mouse-up, so releasing it would never stop recording.
-  // Only disable it while thinking / speaking.
-  const micBusy = status === 'thinking' || status === 'speaking';
+  // Only disable it while thinking / speaking, or while hands-free
+  // listening is on (the mic is already listening then).
+  const micBusy = status === 'thinking' || status === 'speaking' || handsFree;
 
-  // Load saved chats from the backend on start.
+  // Load saved chats from the backend on start, and check the backend
+  // is actually reachable — if not, show a banner instead of a raw
+  // "Failed to fetch" alert later.
   useEffect(() => {
+    checkBackendHealth().then(setBackendOnline);
     listConversations().then(setConversations).catch(() => {});
   }, []);
 
@@ -84,6 +95,8 @@ export default function Home() {
     // mic button are already disabled while thinking / speaking, so
     // double-sends are prevented by the UI instead.
     if (!text.trim()) return;
+    if (sendingRef.current) return; // already sending this message
+    sendingRef.current = true;
     try {
       setStatus('thinking');
       const history = [...messages, { role: 'user', content: text }];
@@ -109,7 +122,7 @@ export default function Home() {
       try { await speakWithBrowserVoice(reply); } catch { /* text reply already shown */ }
     } catch (err) {
       alert(err.message || 'Something went wrong.');
-    } finally { setStatus('idle'); }
+    } finally { sendingRef.current = false; setStatus('idle'); }
   };
 
   const handleSendText = async () => {
@@ -130,6 +143,8 @@ export default function Home() {
   };
 
   const handleRelease = async () => {
+    if (releaseRef.current) return; // pointer-up already being handled
+    releaseRef.current = true;
     try {
       const blob = await stopRecording();
       if (!blob) return;
@@ -148,8 +163,51 @@ export default function Home() {
     } catch (err) {
       alert(err.message || 'Something went wrong.');
       setStatus('idle');
+    } finally {
+      releaseRef.current = false;
     }
   };
+
+  // Hands-free: called with the audio the auto-listener captured when
+  // it heard you speak and then heard silence. Same path as the mic
+  // button — transcribe, chat, save, speak the reply — then listening
+  // resumes automatically when the status goes back to idle.
+  const handleAutoSpeech = async (blob) => {
+    try {
+      if (!blob || blob.size < 1000) { setStatus('idle'); return; }
+      setStatus('listening');
+      const text = await transcribeAudio(blob);
+      if (!text.trim()) { setStatus('idle'); return; }
+      await sendMessage(text);
+    } catch (err) {
+      alert(err.message || 'Something went wrong.');
+      setStatus('idle');
+    }
+  };
+  // Keep the latest handler in a ref so the hands-free effect (which
+  // only re-runs on status / toggle changes) never calls a stale one.
+  const handleAutoSpeechRef = useRef(handleAutoSpeech);
+  handleAutoSpeechRef.current = handleAutoSpeech;
+
+  // Hands-free listening: when it is on and the app is idle, listen
+  // for sound. Stop while thinking / speaking, and restart (after a
+  // short pause so the reply's echo fades) once idle again.
+  useEffect(() => {
+    if (!handsFree) { stopAutoListen(); return; }
+    if (status !== 'idle') return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      startAutoListen((blob) => handleAutoSpeechRef.current(blob)).catch((err) => {
+        setHandsFree(false);
+        setStatus('idle');
+        alert(err?.name === 'NotAllowedError'
+          ? 'Microphone access is blocked. Allow the mic in Chrome (lock icon in the address bar > Site settings > Microphone > Allow), then reload the page.'
+          : `Microphone error: ${err?.message || 'Microphone access is needed for hands-free listening.'}`);
+      });
+    }, 600);
+    return () => { cancelled = true; clearTimeout(timer); stopAutoListen(); };
+  }, [handsFree, status, startAutoListen, stopAutoListen]);
 
   return (
     <div style={{ display: 'flex', height: '100vh' }}>
@@ -196,10 +254,27 @@ export default function Home() {
         <header style={{ padding: 16, textAlign: 'center', borderBottom: '1px solid #1e293b' }}>
           <h1 style={{ margin: 0 }}>MyPersonalAI</h1>
         </header>
+        {!backendOnline && (
+          <p style={{ margin: 0, padding: '10px 16px', background: '#7f1d1d', color: '#fecaca', fontSize: 14, textAlign: 'center' }}>
+            Backend is offline — in a terminal run <b>npm run dev:backend</b>, wait for “Server is listening on port 5001”, then refresh this page.
+          </p>
+        )}
         <ChatWindow messages={messages} />
         <StatusIndicator status={isRecording ? 'listening' : status} />
         <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 20px 0' }}>
           <VoiceButton isRecording={isRecording} isBusy={micBusy} onPress={handlePress} onRelease={handleRelease} />
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '10px 20px 0' }}>
+          <button
+            type="button"
+            onClick={() => setHandsFree((v) => !v)}
+            style={{
+              padding: '8px 16px', borderRadius: 999, border: '1px solid #334155',
+              background: handsFree ? '#16a34a' : '#1e293b', color: '#fff', cursor: 'pointer', fontSize: 14,
+            }}
+          >
+            {handsFree ? '🎙 Hands-free: On — just speak, no button needed' : '🎙 Hands-free: Off — tap to listen without the mic button'}
+          </button>
         </div>
         <div style={{ display: 'flex', gap: 8, padding: 16, maxWidth: 720, margin: '0 auto', width: '100%' }}>
           <input

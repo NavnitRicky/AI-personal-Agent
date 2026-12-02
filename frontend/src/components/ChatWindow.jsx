@@ -5,7 +5,7 @@ export default function ChatWindow({ messages }) {
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: 16, maxWidth: 720, margin: '0 auto', width: '100%' }}>
       {messages.length === 0 && (
-        <p style={{ color: '#94a3b8', textAlign: 'center' }}>Hold the mic and speak, or type below — I'll answer and speak back.</p>
+        <p style={{ color: '#94a3b8', textAlign: 'center' }}>Hold the mic and speak, turn on Hands-free and just speak, or type below — I'll answer and speak back.</p>
       )}
       {messages.map((m, i) => m.role === 'user'
         ? <UserMessage key={i} text={m.content} />
