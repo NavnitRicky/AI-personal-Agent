@@ -103,7 +103,10 @@ export default function Home() {
       } catch { /* chat still works even if saving fails */ }
       setStatus('speaking');
       // Reply is spoken by the browser's built-in voice — free, no TTS API.
-      await speakWithBrowserVoice(reply);
+      // Speaking is non-blocking: if the browser voice fails or is
+      // interrupted, the chat text is already shown and saved, so do
+      // not pop up an error for it.
+      try { await speakWithBrowserVoice(reply); } catch { /* text reply already shown */ }
     } catch (err) {
       alert(err.message || 'Something went wrong.');
     } finally { setStatus('idle'); }

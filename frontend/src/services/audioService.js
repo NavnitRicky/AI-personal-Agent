@@ -11,21 +11,53 @@ export function playAudioBlob(blob) {
   return currentAudio.play();
 }
 
-export function speakWithBrowserVoice(text) {
-  stopAudio();
+function speakOne(text) {
+  return new Promise((resolve) => {
+    const synth = window.speechSynthesis;
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 1;
+    utterance.pitch = 1;
+    // Pick an English voice if one is loaded, otherwise use the default.
+    const voice = synth.getVoices().find((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
+    if (voice) utterance.voice = voice;
+    let done = false;
+    // Fallback: Chrome sometimes never fires onend for a chunk.
+    const timer = setTimeout(finish, Math.max(4000, text.length * 150));
+    function finish() {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    }
+    utterance.onend = finish;
+    // 'interrupted' / 'canceled' just means speech was stopped — it is
+    // not a chat failure, so resolve instead of rejecting. The reply
+    // text is already shown in the chat.
+    utterance.onerror = finish;
+    synth.speak(utterance);
+  });
+}
+
+export async function speakWithBrowserVoice(text) {
   if (!('speechSynthesis' in window)) {
     throw new Error('Browser speech is not supported in this browser. Try Chrome.');
   }
-  if (!text || !text.trim()) return Promise.resolve();
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.rate = 1;
-  utterance.pitch = 1;
-  return new Promise((resolve, reject) => {
-    utterance.onend = resolve;
-    utterance.onerror = (e) => reject(new Error(e.error || 'Browser speech failed'));
-    window.speechSynthesis.speak(utterance);
-  });
+  if (!text || !text.trim()) return;
+  const synth = window.speechSynthesis;
+  // Only cancel if something is actually speaking. Calling cancel()
+  // right before speak() is what caused Chrome to fire 'interrupted'
+  // on the new utterance — cancel is async, so wait a moment after it.
+  if (synth.speaking || synth.pending) {
+    synth.cancel();
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  // Speak sentence by sentence: Chrome often interrupts one long
+  // utterance, but short chunks play through reliably.
+  const chunks = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text];
+  for (const chunk of chunks) {
+    const piece = chunk.trim();
+    if (piece) await speakOne(piece);
+  }
 }
 
 export function stopAudio() {
