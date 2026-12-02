@@ -1,0 +1,262 @@
+import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  Brain,
+  MessageSquareText,
+  Mic,
+  Moon,
+  Shield,
+  Sun,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
+
+// Settings — every control here does something real. Nothing is a
+// placeholder: theme flips the app, voice settings feed the browser
+// speech voice, auto-save gates the history save, and Delete all
+// really deletes every saved chat through the backend API.
+function Section({ icon: Icon, title, children }) {
+  return (
+    <section className="border-b border-border px-5 py-5 last:border-b-0">
+      <h3 className="flex items-center gap-2 text-sm font-semibold text-text">
+        <Icon className="h-4 w-4 text-accent" />
+        {title}
+      </h3>
+      <div className="mt-4 space-y-4">{children}</div>
+    </section>
+  );
+}
+
+function Row({ label, hint, children }) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div className="min-w-0">
+        <p className="text-sm text-text">{label}</p>
+        {hint && <p className="mt-0.5 text-xs leading-relaxed text-text-3">{hint}</p>}
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  );
+}
+
+function Toggle({ on, onChange, label }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      className={`relative h-6 w-11 shrink-0 rounded-full transition ${on ? 'bg-violet-600' : 'bg-panel-2'}`}
+    >
+      <span
+        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${on ? 'left-[22px]' : 'left-0.5'}`}
+      />
+    </button>
+  );
+}
+
+export default function SettingsPanel({
+  open,
+  onClose,
+  theme,
+  setTheme,
+  replyMode,
+  setReplyMode,
+  handsFree,
+  onToggleHandsFree,
+  voiceRate,
+  setVoiceRate,
+  voicePitch,
+  setVoicePitch,
+  voiceName,
+  setVoiceName,
+  autoSave,
+  setAutoSave,
+  backendOnline,
+  conversationCount,
+  onDeleteAll,
+}) {
+  const [voices, setVoices] = useState([]);
+
+  // Load the browser's real speech voices (Chrome loads them async).
+  useEffect(() => {
+    if (!('speechSynthesis' in window)) return;
+    const load = () => setVoices(window.speechSynthesis.getVoices().filter((v) => v.lang?.toLowerCase().startsWith('en')));
+    load();
+    window.speechSynthesis.addEventListener('voiceschanged', load);
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', load);
+  }, []);
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
+            className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
+          />
+          <motion.aside
+            initial={{ x: 420 }}
+            animate={{ x: 0 }}
+            exit={{ x: 420 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-border bg-panel shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+              <h2 className="text-base font-bold text-text">Settings</h2>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close settings"
+                className="rounded-lg p-1.5 text-text-3 transition hover:bg-panel-2 hover:text-text"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <Section icon={Sun} title="Appearance">
+                <Row label="Theme" hint="Dark is the default. Your choice is remembered.">
+                  <div className="flex rounded-full border border-border bg-bg p-1">
+                    <button
+                      type="button"
+                      onClick={() => setTheme('dark')}
+                      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${theme === 'dark' ? 'bg-panel-2 text-text shadow' : 'text-text-2'}`}
+                    >
+                      <Moon className="h-3.5 w-3.5" /> Dark
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTheme('light')}
+                      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${theme === 'light' ? 'bg-panel-2 text-text shadow' : 'text-text-2'}`}
+                    >
+                      <Sun className="h-3.5 w-3.5" /> Light
+                    </button>
+                  </div>
+                </Row>
+              </Section>
+
+              <Section icon={Mic} title="Voice">
+                <Row label="Reply mode" hint="Voice: replies are spoken out loud. Text: replies stay as text.">
+                  <div className="flex rounded-full border border-border bg-bg p-1">
+                    <button
+                      type="button"
+                      onClick={() => setReplyMode('voice')}
+                      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${replyMode === 'voice' ? 'bg-gradient-to-r from-violet-600 to-blue-600 text-white shadow' : 'text-text-2'}`}
+                    >
+                      <Volume2 className="h-3.5 w-3.5" /> Voice
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReplyMode('text')}
+                      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${replyMode === 'text' ? 'bg-gradient-to-r from-violet-600 to-blue-600 text-white shadow' : 'text-text-2'}`}
+                    >
+                      <MessageSquareText className="h-3.5 w-3.5" /> Text
+                    </button>
+                  </div>
+                </Row>
+                <Row label="Hands-free listening" hint="When on, the app listens and replies without you pressing the mic.">
+                  <Toggle on={handsFree} onChange={onToggleHandsFree} label="Hands-free listening" />
+                </Row>
+                <div>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-text">Speech rate</span>
+                    <span className="text-text-3">{voiceRate.toFixed(1)}×</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0.5"
+                    max="1.5"
+                    step="0.1"
+                    value={voiceRate}
+                    onChange={(e) => setVoiceRate(Number(e.target.value))}
+                    aria-label="Speech rate"
+                    className="mt-2 w-full accent-violet-600"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-text">Speech pitch</span>
+                    <span className="text-text-3">{voicePitch.toFixed(1)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0.5"
+                    max="1.5"
+                    step="0.1"
+                    value={voicePitch}
+                    onChange={(e) => setVoicePitch(Number(e.target.value))}
+                    aria-label="Speech pitch"
+                    className="mt-2 w-full accent-violet-600"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="voice-select" className="text-sm text-text">Reply voice</label>
+                  <select
+                    id="voice-select"
+                    value={voiceName}
+                    onChange={(e) => setVoiceName(e.target.value)}
+                    className="mt-2 w-full rounded-xl border border-border bg-input px-3 py-2 text-sm text-text outline-none"
+                  >
+                    <option value="">Default (browser voice)</option>
+                    {voices.map((v) => (
+                      <option key={v.name} value={v.name}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1.5 text-xs text-text-3">Voices come from your browser / operating system.</p>
+                </div>
+              </Section>
+
+              <Section icon={Brain} title="AI">
+                <div className="space-y-2 text-sm">
+                  <p className="flex justify-between"><span className="text-text-3">Provider</span><span className="text-text">Groq (free tier)</span></p>
+                  <p className="flex justify-between"><span className="text-text-3">Chat model</span><span className="font-mono text-xs text-text">openai/gpt-oss-120b</span></p>
+                  <p className="flex justify-between"><span className="text-text-3">Speech to text</span><span className="font-mono text-xs text-text">whisper-large-v3-turbo</span></p>
+                  <p className="flex justify-between"><span className="text-text-3">Spoken replies</span><span className="text-text">Browser voice (free)</span></p>
+                  <p className="flex justify-between">
+                    <span className="text-text-3">Backend</span>
+                    <span className={backendOnline ? 'text-green-400' : 'text-red-400'}>
+                      {backendOnline ? '● Online' : '● Offline'}
+                    </span>
+                  </p>
+                </div>
+              </Section>
+
+              <Section icon={MessageSquareText} title="Conversations">
+                <Row label="Auto-save chats" hint="When on, every chat saves itself and the AI can answer from earlier chats.">
+                  <Toggle on={autoSave} onChange={setAutoSave} label="Auto-save chats" />
+                </Row>
+                <p className="text-xs leading-relaxed text-text-3">
+                  {conversationCount} saved conversation{conversationCount === 1 ? '' : 's'} on this computer.
+                </p>
+              </Section>
+
+              <Section icon={Shield} title="Privacy & security">
+                <p className="text-xs leading-relaxed text-text-3">
+                  Your chats are stored in <span className="font-mono">backend/data/history.json</span> on
+                  your own computer only — they are never pushed to GitHub. Your Groq key lives in{' '}
+                  <span className="font-mono">backend/.env</span> on your computer only.
+                </p>
+                <button
+                  type="button"
+                  onClick={onDeleteAll}
+                  className="flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm font-medium text-red-400 transition hover:bg-red-500/20"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete all saved chats
+                </button>
+              </Section>
+            </div>
+          </motion.aside>
+        </>
+      )}
+    </AnimatePresence>
+  );
+}

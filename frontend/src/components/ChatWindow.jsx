@@ -1,19 +1,69 @@
+import { useEffect, useRef } from 'react';
+import { motion } from 'framer-motion';
 import UserMessage from './UserMessage.jsx';
 import AssistantMessage from './AssistantMessage.jsx';
+import WelcomeScreen from './WelcomeScreen.jsx';
 
-export default function ChatWindow({ messages, replyMode = 'voice' }) {
+function TypingIndicator() {
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: 16, maxWidth: 720, margin: '0 auto', width: '100%' }}>
-      {messages.length === 0 && (
-        <p style={{ color: '#94a3b8', textAlign: 'center' }}>
-          {replyMode === 'voice'
-            ? 'Hold the mic and speak, turn on Hands-free and just speak, or type below — I\'ll answer and speak back.'
-            : 'Hold the mic and speak, turn on Hands-free and just speak, or type below — I\'ll answer in text.'}
-        </p>
-      )}
-      {messages.map((m, i) => m.role === 'user'
-        ? <UserMessage key={i} text={m.content} />
-        : <AssistantMessage key={i} text={m.content} />)}
+    <div className="flex gap-3 py-2">
+      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 to-blue-500 text-white">
+        <span className="text-xs font-bold">AI</span>
+      </div>
+      <div className="flex items-center gap-1.5 rounded-3xl rounded-tl-lg bg-bubble-ai px-4 py-3.5">
+        {[0, 1, 2].map((i) => (
+          <motion.span
+            key={i}
+            className="h-2 w-2 rounded-full bg-text-3"
+            animate={{ y: [0, -4, 0], opacity: [0.4, 1, 0.4] }}
+            transition={{ duration: 0.9, repeat: Infinity, delay: i * 0.15 }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function ChatWindow({ messages, status, replyMode, onPrompt, onRegenerate }) {
+  const scrollRef = useRef(null);
+
+  // Keep the latest message in view as the conversation grows.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, [messages, status]);
+
+  if (messages.length === 0 && status !== 'thinking') {
+    return (
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+        <WelcomeScreen replyMode={replyMode} onPrompt={onPrompt} />
+      </div>
+    );
+  }
+
+  const lastAssistantIndex = messages.map((m) => m.role).lastIndexOf('assistant');
+
+  return (
+    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-3xl px-4 py-4">
+        {messages.map((m, i) =>
+          m.role === 'user' ? (
+            <motion.div key={i} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
+              <UserMessage text={m.content} createdAt={m.createdAt} />
+            </motion.div>
+          ) : (
+            <motion.div key={i} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
+              <AssistantMessage
+                text={m.content}
+                createdAt={m.createdAt}
+                isLast={i === lastAssistantIndex}
+                onRegenerate={onRegenerate}
+              />
+            </motion.div>
+          )
+        )}
+        {status === 'thinking' && <TypingIndicator />}
+      </div>
     </div>
   );
 }

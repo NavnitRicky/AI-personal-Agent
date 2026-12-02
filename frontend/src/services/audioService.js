@@ -11,14 +11,17 @@ export function playAudioBlob(blob) {
   return currentAudio.play();
 }
 
-function speakOne(text) {
+function speakOne(text, { rate = 1, pitch = 1, voiceName = '' } = {}) {
   return new Promise((resolve) => {
     const synth = window.speechSynthesis;
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 1;
-    utterance.pitch = 1;
-    // Pick an English voice if one is loaded, otherwise use the default.
-    const voice = synth.getVoices().find((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
+    utterance.rate = rate;
+    utterance.pitch = pitch;
+    // Use the voice the user picked in Settings, if it exists;
+    // otherwise pick an English voice, otherwise use the default.
+    const voices = synth.getVoices();
+    const voice = (voiceName && voices.find((v) => v.name === voiceName))
+      || voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
     if (voice) utterance.voice = voice;
     let done = false;
     // Fallback: Chrome sometimes never fires onend for a chunk.
@@ -38,7 +41,7 @@ function speakOne(text) {
   });
 }
 
-export async function speakWithBrowserVoice(text) {
+export async function speakWithBrowserVoice(text, options = {}) {
   if (!('speechSynthesis' in window)) {
     throw new Error('Browser speech is not supported in this browser. Try Chrome.');
   }
@@ -56,7 +59,7 @@ export async function speakWithBrowserVoice(text) {
   const chunks = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text];
   for (const chunk of chunks) {
     const piece = chunk.trim();
-    if (piece) await speakOne(piece);
+    if (piece) await speakOne(piece, options);
   }
 }
 

@@ -1,3 +1,5 @@
+import { Mic } from 'lucide-react';
+
 export default function VoiceButton({ isRecording, isBusy, onPress, onRelease }) {
   // Pointer events (not separate mouse + touch handlers): on a touch
   // screen both mouse and touch handlers can fire, starting recording
@@ -8,19 +10,21 @@ export default function VoiceButton({ isRecording, isBusy, onPress, onRelease })
   // button never fires pointer-up, so releasing it would never stop.
   return (
     <button
+      type="button"
       onPointerDown={onPress}
       onPointerUp={onRelease}
       onPointerCancel={onRelease}
       onContextMenu={(e) => e.preventDefault()}
       disabled={isBusy}
-      style={{
-        width: 72, height: 72, borderRadius: '50%', border: 'none',
-        background: isRecording ? '#ef4444' : '#3b82f6',
-        color: '#fff', fontSize: 28, touchAction: 'none',
-      }}
       aria-label={isRecording ? 'Release to send' : 'Hold to speak'}
+      title={isRecording ? 'Release to send' : 'Hold to speak'}
+      className={`flex h-10 w-10 shrink-0 touch-none items-center justify-center rounded-full text-white shadow-md transition active:scale-95 disabled:opacity-40 ${
+        isRecording
+          ? 'animate-pulse-ring bg-red-500 shadow-red-500/30'
+          : 'bg-gradient-to-br from-violet-500 to-blue-500 shadow-violet-500/25 hover:opacity-90'
+      }`}
     >
-      🎙️
+      <Mic className="h-5 w-5" />
     </button>
   );
 }

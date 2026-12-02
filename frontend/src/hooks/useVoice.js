@@ -5,12 +5,52 @@ import { useCallback, useRef, useState } from 'react';
 //   startAutoListen, stopAutoListen } — stop returns the audio Blob.
 export function useVoice() {
   const [isRecording, setIsRecording] = useState(false);
+  // Live mic level, 0..1, from the real microphone audio (AnalyserNode
+  // RMS). Used by the voice orb / waveform — never a fake animation.
+  // 0 when not listening.
+  const [audioLevel, setAudioLevel] = useState(0);
   const mediaRecorderRef = useRef(null);
   const chunksRef = useRef([]);
   // Guards a stop so a second release event (pointer-up + pointer-leave
   // both firing, or a double call) cannot return the same audio twice
   // and send the same message twice.
   const stoppingRef = useRef(false);
+  const levelRef = useRef(null);
+
+  // Attach an AnalyserNode to a mic stream and report its RMS level
+  // ~10x per second. Returns a cleanup function.
+  const attachLevelMeter = (stream) => {
+    try {
+      const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioContext.createMediaStreamSource(stream);
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 2048;
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      const timer = setInterval(() => {
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = (data[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / data.length);
+        setAudioLevel(Math.min(1, rms * 4));
+      }, 100);
+      levelRef.current = { audioContext, timer };
+    } catch {
+      /* analyser unavailable — level stays 0, recording still works */
+    }
+  };
+
+  const detachLevelMeter = () => {
+    const level = levelRef.current;
+    levelRef.current = null;
+    if (!level) return;
+    clearInterval(level.timer);
+    try { level.audioContext.close(); } catch { /* already closed */ }
+    setAudioLevel(0);
+  };
 
   const pickMimeType = () =>
     ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']
@@ -30,6 +70,7 @@ export function useVoice() {
     stoppingRef.current = false;
     recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
     recorder.start(250);
+    attachLevelMeter(stream);
     setIsRecording(true);
   }, []);
 
@@ -41,6 +82,7 @@ export function useVoice() {
     stoppingRef.current = true;
     const finish = (blob) => {
       try { recorder.stream.getTracks().forEach((t) => t.stop()); } catch { /* already stopped */ }
+      detachLevelMeter();
       mediaRecorderRef.current = null;
       chunksRef.current = [];
       setIsRecording(false);
@@ -70,6 +112,7 @@ export function useVoice() {
     try { auto.stream.getTracks().forEach((t) => t.stop()); } catch { /* already stopped */ }
     try { auto.audioContext.close(); } catch { /* already closed */ }
     setIsRecording(false);
+    setAudioLevel(0);
   }, []);
 
   const startAutoListen = useCallback(async (onSpeech) => {
@@ -108,6 +151,7 @@ export function useVoice() {
         sum += v * v;
       }
       const rms = Math.sqrt(sum / data.length);
+      setAudioLevel(Math.min(1, rms * 4));
       const now = Date.now();
       if (!auto.recording) {
         // Two loud frames in a row before starting, so a single click
@@ -133,5 +177,5 @@ export function useVoice() {
     }, 100);
   }, [stopAutoListen]);
 
-  return { isRecording, startRecording, stopRecording, startAutoListen, stopAutoListen };
+  return { isRecording, audioLevel, startRecording, stopRecording, startAutoListen, stopAutoListen };
 }

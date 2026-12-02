@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { AudioLines, Menu, Moon, Settings as SettingsIcon, Sun } from 'lucide-react';
 import ChatWindow from '../components/ChatWindow.jsx';
-import VoiceButton from '../components/VoiceButton.jsx';
-import StatusIndicator from '../components/StatusIndicator.jsx';
+import Composer from '../components/Composer.jsx';
+import SettingsPanel from '../components/SettingsPanel.jsx';
+import Sidebar from '../components/Sidebar.jsx';
+import VoiceView from '../components/VoiceView.jsx';
+import { useTheme } from '../hooks/useTheme.js';
 import { useVoice } from '../hooks/useVoice.js';
 import {
   transcribeAudio,
@@ -12,7 +16,7 @@ import {
   deleteConversation,
   checkBackendHealth,
 } from '../services/apiService.js';
-import { speakWithBrowserVoice } from '../services/audioService.js';
+import { speakWithBrowserVoice, stopAudio } from '../services/audioService.js';
 
 function newConversationId() {
   return typeof crypto !== 'undefined' && crypto.randomUUID
@@ -25,6 +29,30 @@ function chatTitle(messages) {
   return (firstUser?.content || 'New chat').slice(0, 60);
 }
 
+// The backend only stores role + content per message, so timestamps
+// are kept client-side only: they show while you are in the session
+// and are not persisted. Strip them before any API call so the
+// backend / Groq only ever sees { role, content }.
+const stripForApi = (messages) => messages.map(({ role, content }) => ({ role, content }));
+const nowIso = () => new Date().toISOString();
+
+function loadSetting(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function saveSetting(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage unavailable (private mode) */
+  }
+}
+
 export default function Home() {
   const [messages, setMessages] = useState([]);
   const [status, setStatus] = useState('idle');
@@ -33,29 +61,35 @@ export default function Home() {
   const [textInput, setTextInput] = useState('');
   const [handsFree, setHandsFree] = useState(false);
   const [backendOnline, setBackendOnline] = useState(true);
-  // Reply mode: 'voice' = reply spoken out loud (the existing
-  // Voice → Voice and Text → Voice behaviour), 'text' = reply shown
-  // as text only (the new Voice → Text and Text → Text behaviour).
-  // Default is 'voice', so nothing existing changes unless the user
-  // switches it. Remembered in localStorage across reloads.
-  const [replyMode, setReplyMode] = useState(() => {
-    try { return localStorage.getItem('mypersonalai-reply-mode') === 'text' ? 'text' : 'voice'; }
-    catch { return 'voice'; }
-  });
-  useEffect(() => {
-    try { localStorage.setItem('mypersonalai-reply-mode', replyMode); } catch { /* private mode */ }
-  }, [replyMode]);
+  const [replyMode, setReplyMode] = useState(() => loadSetting('mypersonalai-reply-mode', 'voice'));
+  const [voiceRate, setVoiceRate] = useState(() => loadSetting('mypersonalai-voice-rate', 1));
+  const [voicePitch, setVoicePitch] = useState(() => loadSetting('mypersonalai-voice-pitch', 1));
+  const [voiceName, setVoiceName] = useState(() => loadSetting('mypersonalai-voice-name', ''));
+  const [autoSave, setAutoSave] = useState(() => loadSetting('mypersonalai-auto-save', true));
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [voiceViewOpen, setVoiceViewOpen] = useState(false);
+  const { theme, setTheme } = useTheme();
+
   // Guards against double-sends: the same voice message or text must
   // never be sent twice, even if a button / release event fires twice.
   const sendingRef = useRef(false);
   const releaseRef = useRef(false);
-  const { isRecording, startRecording, stopRecording, startAutoListen, stopAutoListen } = useVoice();
+  const { isRecording, audioLevel, startRecording, stopRecording, startAutoListen, stopAutoListen } = useVoice();
   const isBusy = status === 'thinking' || status === 'speaking' || isRecording;
   // Mic button must NOT be disabled while recording: a disabled button
   // never fires mouse-up, so releasing it would never stop recording.
   // Only disable it while thinking / speaking, or while hands-free
   // listening is on (the mic is already listening then).
   const micBusy = status === 'thinking' || status === 'speaking' || handsFree;
+
+  useEffect(() => saveSetting('mypersonalai-reply-mode', replyMode), [replyMode]);
+  useEffect(() => saveSetting('mypersonalai-voice-rate', voiceRate), [voiceRate]);
+  useEffect(() => saveSetting('mypersonalai-voice-pitch', voicePitch), [voicePitch]);
+  useEffect(() => saveSetting('mypersonalai-voice-name', voiceName), [voiceName]);
+  useEffect(() => saveSetting('mypersonalai-auto-save', autoSave), [autoSave]);
 
   // Load saved chats from the backend on start, and check the backend
   // is actually reachable — if not, show a banner instead of a raw
@@ -79,6 +113,7 @@ export default function Home() {
       setMessages(conv.messages || []);
       setTextInput('');
       setStatus('idle');
+      setMobileSidebarOpen(false);
     } catch (err) {
       alert(err.message || 'Could not open that chat.');
     }
@@ -95,11 +130,60 @@ export default function Home() {
     }
   };
 
+  const deleteAllConversations = async () => {
+    if (conversations.length === 0) return;
+    if (!window.confirm(`Delete all ${conversations.length} saved chats?\n\nThis cannot be undone.`)) return;
+    try {
+      for (const c of conversations) {
+        try {
+          await deleteConversation(c.id);
+        } catch {
+          /* keep deleting the rest */
+        }
+      }
+      setConversations([]);
+      startNewChat();
+      setSettingsOpen(false);
+    } catch (err) {
+      alert(err.message || 'Could not delete all chats.');
+    }
+  };
+
+  // Save a finished chat (only when auto-save is on) and refresh the
+  // sidebar list with it.
+  const persistConversation = async (fullMessages, reply) => {
+    if (!autoSave) return;
+    try {
+      const saved = await saveConversation({
+        id: currentId,
+        title: chatTitle(fullMessages),
+        messages: stripForApi(fullMessages),
+      });
+      setConversations((list) => {
+        const rest = list.filter((c) => c.id !== currentId);
+        return [{ ...saved, preview: reply.slice(0, 80) }, ...rest];
+      });
+    } catch {
+      /* chat still works even if saving fails */
+    }
+  };
+
+  // Speak a reply (voice mode only) with the user's voice settings.
+  // Non-blocking: if the browser voice fails or is interrupted, the
+  // chat text is already shown and saved, so no error pops up.
+  const speakReply = async (reply, mode) => {
+    if (mode !== 'voice') return;
+    setStatus('speaking');
+    try {
+      await speakWithBrowserVoice(reply, { rate: voiceRate, pitch: voicePitch, voiceName });
+    } catch {
+      /* text reply already shown */
+    }
+  };
+
   // Send a message — from voice (transcribed) or from typing — and get
   // the reply back. Used by both paths, so typed chats are saved and
-  // answered from history exactly like voice chats. The reply is
-  // spoken out loud only when replyMode is 'voice'; in 'text' mode
-  // the reply is shown as text only and nothing is spoken.
+  // answered from history exactly like voice chats.
   const sendMessage = async (text) => {
     // No isBusy check here on purpose: when this is called from voice,
     // the closure still thinks recording is in progress (isRecording
@@ -115,34 +199,47 @@ export default function Home() {
     const mode = replyMode;
     try {
       setStatus('thinking');
-      const history = [...messages, { role: 'user', content: text }];
+      const history = [...messages, { role: 'user', content: text, createdAt: nowIso() }];
       setMessages(history);
       // The backend also uses earlier saved chats as memory, so the
       // reply can be based on your history, not just this chat.
-      const reply = await sendChatMessage(text, history, currentId);
-      const fullMessages = [...history, { role: 'assistant', content: reply }];
+      const reply = await sendChatMessage(text, stripForApi(history), currentId);
+      const fullMessages = [...history, { role: 'assistant', content: reply, createdAt: nowIso() }];
       setMessages(fullMessages);
-      // Save this chat (auto-saved after every reply).
-      try {
-        const saved = await saveConversation({ id: currentId, title: chatTitle(fullMessages), messages: fullMessages });
-        setConversations((list) => {
-          const rest = list.filter((c) => c.id !== currentId);
-          return [{ ...saved, preview: reply.slice(0, 80) }, ...rest];
-        });
-      } catch { /* chat still works even if saving fails */ }
-      // Voice mode (existing behaviour): reply is spoken by the
-      // browser's built-in voice — free, no TTS API. Speaking is
-      // non-blocking: if the browser voice fails or is interrupted,
-      // the chat text is already shown and saved, so do not pop up
-      // an error for it. Text mode: skip speaking entirely — the
-      // reply stays as text in the chat, nothing is spoken.
-      if (mode === 'voice') {
-        setStatus('speaking');
-        try { await speakWithBrowserVoice(reply); } catch { /* text reply already shown */ }
-      }
+      await persistConversation(fullMessages, reply);
+      await speakReply(reply, mode);
     } catch (err) {
       alert(err.message || 'Something went wrong.');
-    } finally { sendingRef.current = false; setStatus('idle'); }
+    } finally {
+      sendingRef.current = false;
+      setStatus('idle');
+    }
+  };
+
+  // Regenerate the last assistant reply: re-send the last user message
+  // without adding it to the chat again, and replace the old reply.
+  const regenerateLast = async () => {
+    if (sendingRef.current) return;
+    const lastUserIndex = messages.map((m) => m.role).lastIndexOf('user');
+    if (lastUserIndex < 0) return;
+    const historyUpToUser = messages.slice(0, lastUserIndex + 1);
+    const userText = messages[lastUserIndex].content;
+    sendingRef.current = true;
+    const mode = replyMode;
+    try {
+      setStatus('thinking');
+      setMessages(historyUpToUser);
+      const reply = await sendChatMessage(userText, stripForApi(historyUpToUser), currentId);
+      const fullMessages = [...historyUpToUser, { role: 'assistant', content: reply, createdAt: nowIso() }];
+      setMessages(fullMessages);
+      await persistConversation(fullMessages, reply);
+      await speakReply(reply, mode);
+    } catch (err) {
+      alert(err.message || 'Something went wrong.');
+    } finally {
+      sendingRef.current = false;
+      setStatus('idle');
+    }
   };
 
   const handleSendText = async () => {
@@ -153,12 +250,16 @@ export default function Home() {
   };
 
   const handlePress = async () => {
-    try { setStatus('listening'); await startRecording(); }
-    catch (err) {
+    try {
+      setStatus('listening');
+      await startRecording();
+    } catch (err) {
       setStatus('idle');
-      alert(err?.name === 'NotAllowedError'
-        ? 'Microphone access is blocked. Allow the mic in Chrome (lock icon in the address bar > Site settings > Microphone > Allow), then reload the page.'
-        : `Microphone error: ${err?.message || 'Microphone access is needed to record.'}`);
+      alert(
+        err?.name === 'NotAllowedError'
+          ? 'Microphone access is blocked. Allow the mic in Chrome (lock icon in the address bar > Site settings > Microphone > Allow), then reload the page.'
+          : `Microphone error: ${err?.message || 'Microphone access is needed to record.'}`
+      );
     }
   };
 
@@ -169,27 +270,44 @@ export default function Home() {
       const blob = await stopRecording();
       if (!blob) return;
       // Only a near-empty recording (a quick tap, almost no audio) is
-      // rejected here. The old check also rejected anything held under
-      // 700ms or under 1000 bytes — a normal short sentence spoken
-      // quickly could fail that even though it was fine, and Groq only
-      // needs 0.01s of audio. So send anything real to Groq and let it
-      // decide; if it does say the audio is too short, show a
-      // friendly message instead of its raw error.
+      // rejected here. Groq only needs 0.01s of audio, so anything
+      // real is sent to Groq and let it decide; if it does say the
+      // audio is too short, show a friendly message instead of its
+      // raw error.
       if (blob.size < 200) {
         setStatus('idle');
         alert('That was too short — hold the mic button, speak a full sentence, then let go.');
         return;
       }
       const text = await transcribeAudio(blob);
-      if (!text.trim()) { setStatus('idle'); return; }
+      if (!text.trim()) {
+        setStatus('idle');
+        return;
+      }
       await sendMessage(text);
     } catch (err) {
-      alert(/too short/i.test(err.message || '')
-        ? 'That was too short — hold the mic button, speak a full sentence, then let go.'
-        : (err.message || 'Something went wrong.'));
+      alert(
+        /too short/i.test(err.message || '')
+          ? 'That was too short — hold the mic button, speak a full sentence, then let go.'
+          : err.message || 'Something went wrong.'
+      );
       setStatus('idle');
     } finally {
       releaseRef.current = false;
+    }
+  };
+
+  // Voice view: tap the orb to start recording, tap again to stop
+  // and send. Stop ends a recording, or cuts off a spoken reply.
+  const handleTapMic = async () => {
+    if (isRecording) await handleRelease();
+    else await handlePress();
+  };
+  const handleVoiceStop = async () => {
+    if (isRecording) await handleRelease();
+    else {
+      stopAudio();
+      setStatus('idle');
     }
   };
 
@@ -200,10 +318,16 @@ export default function Home() {
   // automatically when the status goes back to idle.
   const handleAutoSpeech = async (blob) => {
     try {
-      if (!blob || blob.size < 200) { setStatus('idle'); return; }
+      if (!blob || blob.size < 200) {
+        setStatus('idle');
+        return;
+      }
       setStatus('listening');
       const text = await transcribeAudio(blob);
-      if (!text.trim()) { setStatus('idle'); return; }
+      if (!text.trim()) {
+        setStatus('idle');
+        return;
+      }
       await sendMessage(text);
     } catch (err) {
       alert(err.message || 'Something went wrong.');
@@ -219,7 +343,10 @@ export default function Home() {
   // for sound. Stop while thinking / speaking, and restart (after a
   // short pause so the reply's echo fades) once idle again.
   useEffect(() => {
-    if (!handsFree) { stopAutoListen(); return; }
+    if (!handsFree) {
+      stopAutoListen();
+      return;
+    }
     if (status !== 'idle') return;
     let cancelled = false;
     const timer = setTimeout(() => {
@@ -227,125 +354,155 @@ export default function Home() {
       startAutoListen((blob) => handleAutoSpeechRef.current(blob)).catch((err) => {
         setHandsFree(false);
         setStatus('idle');
-        alert(err?.name === 'NotAllowedError'
-          ? 'Microphone access is blocked. Allow the mic in Chrome (lock icon in the address bar > Site settings > Microphone > Allow), then reload the page.'
-          : `Microphone error: ${err?.message || 'Microphone access is needed for hands-free listening.'}`);
+        alert(
+          err?.name === 'NotAllowedError'
+            ? 'Microphone access is blocked. Allow the mic in Chrome (lock icon in the address bar > Site settings > Microphone > Allow), then reload the page.'
+            : `Microphone error: ${err?.message || 'Microphone access is needed for hands-free listening.'}`
+        );
       });
     }, 600);
-    return () => { cancelled = true; clearTimeout(timer); stopAutoListen(); };
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      stopAutoListen();
+    };
   }, [handsFree, status, startAutoListen, stopAutoListen]);
 
+  const lastUserText = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+  const lastAssistantText = [...messages].reverse().find((m) => m.role === 'assistant')?.content || '';
+  const currentTitle = chatTitle(messages);
+
   return (
-    <div style={{ display: 'flex', height: '100vh' }}>
-      <aside style={{ width: 260, flexShrink: 0, borderRight: '1px solid #1e293b', display: 'flex', flexDirection: 'column', padding: 12 }}>
-        <button
-          type="button"
-          onClick={startNewChat}
-          style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid #334155', background: '#1e293b', color: '#fff', cursor: 'pointer', marginBottom: 12 }}
-        >
-          + New chat
-        </button>
-        <p style={{ margin: '0 0 8px', color: '#94a3b8', fontSize: 13 }}>Saved chats</p>
-        <div style={{ flex: 1, overflowY: 'auto' }}>
-          {conversations.length === 0 && (
-            <p style={{ color: '#64748b', fontSize: 13 }}>No saved chats yet. Your chats will appear here after you speak or type.</p>
-          )}
-          {conversations.map((c) => (
-            <div
-              key={c.id}
-              onClick={() => openConversation(c.id)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8,
-                cursor: 'pointer', background: c.id === currentId ? '#1e293b' : 'transparent',
-              }}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 14 }}>{c.title}</div>
-                <div style={{ color: '#64748b', fontSize: 12 }}>{c.messageCount} messages</div>
-              </div>
-              <button
-                type="button"
-                title="Delete this chat"
-                aria-label={`Delete ${c.title}`}
-                onClick={(e) => { e.stopPropagation(); handleDelete(c.id, c.title); }}
-                style={{ border: 'none', background: 'transparent', color: '#94a3b8', cursor: 'pointer', fontSize: 16, padding: 4 }}
-              >
-                ×
-              </button>
-            </div>
-          ))}
-        </div>
-      </aside>
-      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
-        <header style={{ padding: 16, textAlign: 'center', borderBottom: '1px solid #1e293b' }}>
-          <h1 style={{ margin: 0 }}>MyPersonalAI</h1>
+    <div className="flex h-full bg-bg text-text">
+      <Sidebar
+        conversations={conversations}
+        currentId={currentId}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+        onNewChat={() => {
+          startNewChat();
+          setMobileSidebarOpen(false);
+        }}
+        onOpen={openConversation}
+        onDelete={handleDelete}
+        onOpenSettings={() => setSettingsOpen(true)}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Header */}
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-panel/70 px-3 backdrop-blur md:px-5">
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen(true)}
+            aria-label="Open menu"
+            className="rounded-lg p-2 text-text-2 transition hover:bg-panel-2 hover:text-text md:hidden"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[15px] font-semibold">{currentTitle}</p>
+            <p className="truncate text-xs text-text-3">
+              {backendOnline ? 'Groq · openai/gpt-oss-120b' : 'Backend offline'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setVoiceViewOpen(true)}
+            title="Open voice assistant"
+            className="flex items-center gap-1.5 rounded-full border border-border bg-panel px-3 py-1.5 text-xs font-medium text-text-2 transition hover:text-text"
+          >
+            <AudioLines className="h-4 w-4 text-accent" />
+            <span className="hidden sm:inline">Voice</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            className="rounded-lg p-2 text-text-2 transition hover:bg-panel-2 hover:text-text"
+          >
+            {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title="Settings"
+            aria-label="Settings"
+            className="rounded-lg p-2 text-text-2 transition hover:bg-panel-2 hover:text-text"
+          >
+            <SettingsIcon className="h-5 w-5" />
+          </button>
         </header>
+
         {!backendOnline && (
-          <p style={{ margin: 0, padding: '10px 16px', background: '#7f1d1d', color: '#fecaca', fontSize: 14, textAlign: 'center' }}>
-            Backend is offline — in a terminal run <b>npm run dev:backend</b>, wait for “Server is listening on port 5001”, then refresh this page.
+          <p className="shrink-0 bg-red-900/80 px-4 py-2.5 text-center text-sm text-red-100">
+            Backend is offline — in a terminal run <b>npm run dev:backend</b>, wait for
+            “Server is listening on port 5001”, then refresh this page.
           </p>
         )}
-        <ChatWindow messages={messages} replyMode={replyMode} />
-        <StatusIndicator status={isRecording ? 'listening' : status} />
-        <div style={{ display: 'flex', justifyContent: 'center', gap: 8, padding: '8px 20px 0' }}>
-          <button
-            type="button"
-            onClick={() => setReplyMode('voice')}
-            title="Voice → Voice and Text → Voice: the reply is spoken out loud"
-            style={{
-              padding: '8px 16px', borderRadius: 999, border: '1px solid #334155',
-              background: replyMode === 'voice' ? '#3b82f6' : '#1e293b', color: '#fff', cursor: 'pointer', fontSize: 14,
-            }}
-          >
-            🔊 Voice reply
-          </button>
-          <button
-            type="button"
-            onClick={() => setReplyMode('text')}
-            title="Voice → Text and Text → Text: the reply is shown as text only"
-            style={{
-              padding: '8px 16px', borderRadius: 999, border: '1px solid #334155',
-              background: replyMode === 'text' ? '#3b82f6' : '#1e293b', color: '#fff', cursor: 'pointer', fontSize: 14,
-            }}
-          >
-            💬 Text reply
-          </button>
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 20px 0' }}>
-          <VoiceButton isRecording={isRecording} isBusy={micBusy} onPress={handlePress} onRelease={handleRelease} />
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '10px 20px 0' }}>
-          <button
-            type="button"
-            onClick={() => setHandsFree((v) => !v)}
-            style={{
-              padding: '8px 16px', borderRadius: 999, border: '1px solid #334155',
-              background: handsFree ? '#16a34a' : '#1e293b', color: '#fff', cursor: 'pointer', fontSize: 14,
-            }}
-          >
-            {handsFree ? '🎙 Hands-free: On — just speak, no button needed' : '🎙 Hands-free: Off — tap to listen without the mic button'}
-          </button>
-        </div>
-        <div style={{ display: 'flex', gap: 8, padding: 16, maxWidth: 720, margin: '0 auto', width: '100%' }}>
-          <input
-            type="text"
-            value={textInput}
-            onChange={(e) => setTextInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') handleSendText(); }}
-            placeholder={replyMode === 'voice' ? 'Type a message… the reply will be spoken out loud' : 'Type a message… the reply will be shown as text'}
-            disabled={isBusy}
-            style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid #334155', background: '#0f172a', color: '#fff', outline: 'none' }}
-          />
-          <button
-            type="button"
-            onClick={handleSendText}
-            disabled={isBusy || !textInput.trim()}
-            style={{ padding: '10px 16px', borderRadius: 8, border: '1px solid #334155', background: '#1e293b', color: '#fff', cursor: 'pointer' }}
-          >
-            Send
-          </button>
-        </div>
+
+        <ChatWindow
+          messages={messages}
+          status={status}
+          replyMode={replyMode}
+          onPrompt={sendMessage}
+          onRegenerate={regenerateLast}
+        />
+
+        <Composer
+          textInput={textInput}
+          setTextInput={setTextInput}
+          onSendText={handleSendText}
+          isBusy={isBusy}
+          status={status}
+          isRecording={isRecording}
+          micBusy={micBusy}
+          onPress={handlePress}
+          onRelease={handleRelease}
+          replyMode={replyMode}
+          setReplyMode={setReplyMode}
+          handsFree={handsFree}
+          onToggleHandsFree={() => setHandsFree((v) => !v)}
+        />
       </div>
+
+      <VoiceView
+        open={voiceViewOpen}
+        onClose={() => setVoiceViewOpen(false)}
+        status={status}
+        isRecording={isRecording}
+        audioLevel={audioLevel}
+        lastUserText={lastUserText}
+        lastAssistantText={lastAssistantText}
+        onTapMic={handleTapMic}
+        onStop={handleVoiceStop}
+      />
+
+      <SettingsPanel
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        setTheme={setTheme}
+        replyMode={replyMode}
+        setReplyMode={setReplyMode}
+        handsFree={handsFree}
+        onToggleHandsFree={() => setHandsFree((v) => !v)}
+        voiceRate={voiceRate}
+        setVoiceRate={setVoiceRate}
+        voicePitch={voicePitch}
+        setVoicePitch={setVoicePitch}
+        voiceName={voiceName}
+        setVoiceName={setVoiceName}
+        autoSave={autoSave}
+        setAutoSave={setAutoSave}
+        backendOnline={backendOnline}
+        conversationCount={conversations.length}
+        onDeleteAll={deleteAllConversations}
+      />
     </div>
   );
 }
