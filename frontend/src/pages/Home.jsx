@@ -29,8 +29,10 @@ export default function Home() {
   const [status, setStatus] = useState('idle');
   const [conversations, setConversations] = useState([]);
   const [currentId, setCurrentId] = useState(() => newConversationId());
+  const [textInput, setTextInput] = useState('');
   const pressStartedAtRef = useRef(0);
   const { isRecording, startRecording, stopRecording } = useVoice();
+  const isBusy = status === 'thinking' || status === 'speaking' || isRecording;
 
   // Load saved chats from the backend on start.
   useEffect(() => {
@@ -39,6 +41,7 @@ export default function Home() {
 
   const startNewChat = () => {
     setMessages([]);
+    setTextInput('');
     setCurrentId(newConversationId());
     setStatus('idle');
   };
@@ -48,6 +51,7 @@ export default function Home() {
       const conv = await getConversation(id);
       setCurrentId(conv.id);
       setMessages(conv.messages || []);
+      setTextInput('');
       setStatus('idle');
     } catch (err) {
       alert(err.message || 'Could not open that chat.');
@@ -65,27 +69,13 @@ export default function Home() {
     }
   };
 
-  const handlePress = async () => {
-    try { pressStartedAtRef.current = Date.now(); setStatus('listening'); await startRecording(); }
-    catch { setStatus('idle'); alert('Microphone access is needed to record.'); }
-  };
-
-  const handleRelease = async () => {
+  // Send a message — from voice (transcribed) or from typing — and get
+  // the reply spoken out loud. Used by both paths, so typed chats are
+  // saved and answered from history exactly like voice chats.
+  const sendMessage = async (text) => {
+    if (!text.trim() || isBusy) return;
     try {
-      const blob = await stopRecording();
-      if (!blob) return;
-      // Groq Whisper needs at least 0.01s of audio. A quick tap sends
-      // almost nothing, so catch it here with a friendly message
-      // instead of a raw Groq "audio_too_short" error.
-      const heldMs = Date.now() - pressStartedAtRef.current;
-      if (heldMs < 700 || blob.size < 1000) {
-        setStatus('idle');
-        alert('That was too short — hold the mic button, speak a full sentence, then let go.');
-        return;
-      }
       setStatus('thinking');
-      const text = await transcribeAudio(blob);
-      if (!text.trim()) { setStatus('idle'); return; }
       const history = [...messages, { role: 'user', content: text }];
       setMessages(history);
       // The backend also uses earlier saved chats as memory, so the
@@ -109,6 +99,40 @@ export default function Home() {
     } finally { setStatus('idle'); }
   };
 
+  const handleSendText = async () => {
+    const text = textInput.trim();
+    if (!text) return;
+    setTextInput('');
+    await sendMessage(text);
+  };
+
+  const handlePress = async () => {
+    try { pressStartedAtRef.current = Date.now(); setStatus('listening'); await startRecording(); }
+    catch { setStatus('idle'); alert('Microphone access is needed to record.'); }
+  };
+
+  const handleRelease = async () => {
+    try {
+      const blob = await stopRecording();
+      if (!blob) return;
+      // Groq Whisper needs at least 0.01s of audio. A quick tap sends
+      // almost nothing, so catch it here with a friendly message
+      // instead of a raw Groq "audio_too_short" error.
+      const heldMs = Date.now() - pressStartedAtRef.current;
+      if (heldMs < 700 || blob.size < 1000) {
+        setStatus('idle');
+        alert('That was too short — hold the mic button, speak a full sentence, then let go.');
+        return;
+      }
+      const text = await transcribeAudio(blob);
+      if (!text.trim()) { setStatus('idle'); return; }
+      await sendMessage(text);
+    } catch (err) {
+      alert(err.message || 'Something went wrong.');
+      setStatus('idle');
+    }
+  };
+
   return (
     <div style={{ display: 'flex', height: '100vh' }}>
       <aside style={{ width: 260, flexShrink: 0, borderRight: '1px solid #1e293b', display: 'flex', flexDirection: 'column', padding: 12 }}>
@@ -122,7 +146,7 @@ export default function Home() {
         <p style={{ margin: '0 0 8px', color: '#94a3b8', fontSize: 13 }}>Saved chats</p>
         <div style={{ flex: 1, overflowY: 'auto' }}>
           {conversations.length === 0 && (
-            <p style={{ color: '#64748b', fontSize: 13 }}>No saved chats yet. Your chats will appear here after you speak.</p>
+            <p style={{ color: '#64748b', fontSize: 13 }}>No saved chats yet. Your chats will appear here after you speak or type.</p>
           )}
           {conversations.map((c) => (
             <div
@@ -156,8 +180,27 @@ export default function Home() {
         </header>
         <ChatWindow messages={messages} />
         <StatusIndicator status={isRecording ? 'listening' : status} />
-        <div style={{ display: 'flex', justifyContent: 'center', padding: 20 }}>
-          <VoiceButton isRecording={isRecording} isBusy={status === 'thinking' || status === 'speaking'} onPress={handlePress} onRelease={handleRelease} />
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 20px 0' }}>
+          <VoiceButton isRecording={isRecording} isBusy={isBusy} onPress={handlePress} onRelease={handleRelease} />
+        </div>
+        <div style={{ display: 'flex', gap: 8, padding: 16, maxWidth: 720, margin: '0 auto', width: '100%' }}>
+          <input
+            type="text"
+            value={textInput}
+            onChange={(e) => setTextInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') handleSendText(); }}
+            placeholder="Type a message… the reply will be spoken out loud"
+            disabled={isBusy}
+            style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid #334155', background: '#0f172a', color: '#fff', outline: 'none' }}
+          />
+          <button
+            type="button"
+            onClick={handleSendText}
+            disabled={isBusy || !textInput.trim()}
+            style={{ padding: '10px 16px', borderRadius: 8, border: '1px solid #334155', background: '#1e293b', color: '#fff', cursor: 'pointer' }}
+          >
+            Send
+          </button>
         </div>
       </div>
     </div>
