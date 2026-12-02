@@ -1,6 +1,7 @@
 const { transcribeAudio } = require('../services/speechToText');
 const { getAIResponse } = require('../services/aiService');
 const { textToSpeech } = require('../services/textToSpeech');
+const { getMemoryContext } = require('../services/historyService');
 
 async function transcribe(req, res, next) {
   try {
@@ -12,8 +13,11 @@ async function transcribe(req, res, next) {
 
 async function chat(req, res, next) {
   try {
-    const { message, history } = req.body || {};
-    const reply = await getAIResponse(message, Array.isArray(history) ? history : []);
+    const { message, history, conversationId } = req.body || {};
+    // Memory: recent messages from earlier saved conversations, so the
+    // assistant can answer based on past chats, not just this one.
+    const memory = await getMemoryContext(conversationId || null);
+    const reply = await getAIResponse(message, Array.isArray(history) ? history : [], memory);
     res.json({ success: true, reply });
   } catch (err) { next(err); }
 }

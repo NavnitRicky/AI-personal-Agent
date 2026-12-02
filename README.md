@@ -49,6 +49,19 @@ For the desktop app, build the frontend first, then run the Electron app from `d
 - `POST /api/voice/chat` — `{ message, history }` → `{ reply }` (Groq)
 - `POST /api/voice/speak` — `{ text }` → audio/mpeg (OpenAI TTS, kept for later use — the UI does not call it by default)
 
+## Chat history
+
+- Every chat is auto-saved after each reply, in `backend/data/history.json` on your own computer. It is gitignored, so it is never pushed to GitHub.
+- The sidebar on the left lists your saved chats. Click one to reopen it and continue — the assistant answers using that chat's history.
+- The assistant also remembers earlier saved chats: when you ask something, the backend adds recent messages from your other saved chats as memory, so it can answer based on your history.
+- To delete one saved chat, click the × next to it in the sidebar and confirm. That deletes only that chat — the others stay.
+
+History API:
+- `GET /api/history` — list saved chats
+- `GET /api/history/:id` — open one saved chat
+- `POST /api/history` — save a chat `{ id, title, messages }`
+- `DELETE /api/history/:id` — delete one saved chat
+
 ## Notes
 
 - No real API keys are committed. Only `backend/.env.example` is in the repo.

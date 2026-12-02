@@ -3,6 +3,9 @@ dist/
 build/
 .env
 .env.local
+# Saved chat history — stays on your own computer, never pushed to GitHub
+# (the repo is public, so history must never be committed).
+backend/data/
 *.log
 .DS_Store
 desktop/dist/

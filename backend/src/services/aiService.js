@@ -1,15 +1,22 @@
 const { GROQ_API_KEY, GROQ_API_URL, requireApiKey } = require('../config/groq');
 
-// Chat with Groq (free tier). `history` is [{ role: 'user'|'assistant', content: string }].
-async function getAIResponse(message, history = []) {
+// Chat with Groq (free tier). `history` is the current conversation,
+// `memory` is recent messages from earlier saved conversations.
+async function getAIResponse(message, history = [], memory = []) {
   requireApiKey();
   if (!message || !message.trim()) throw new Error('Message is required.');
 
   const messages = [
     { role: 'system', content: 'You are MyPersonalAI, a helpful personal voice assistant. Keep replies short and conversational.' },
-    ...history.slice(-20),
-    { role: 'user', content: message },
   ];
+  if (memory.length) {
+    const memoryText = memory.map((m) => `${m.role}: ${m.content}`).join('\n');
+    messages.push({
+      role: 'system',
+      content: `What you remember from earlier chats with this user (use it when relevant, do not repeat it back unless asked):\n${memoryText}`,
+    });
+  }
+  messages.push(...history.slice(-20), { role: 'user', content: message });
 
   const res = await fetch(`${GROQ_API_URL}/chat/completions`, {
     method: 'POST',
