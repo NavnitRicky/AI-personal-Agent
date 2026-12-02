@@ -33,6 +33,18 @@ export default function Home() {
   const [textInput, setTextInput] = useState('');
   const [handsFree, setHandsFree] = useState(false);
   const [backendOnline, setBackendOnline] = useState(true);
+  // Reply mode: 'voice' = reply spoken out loud (the existing
+  // Voice → Voice and Text → Voice behaviour), 'text' = reply shown
+  // as text only (the new Voice → Text and Text → Text behaviour).
+  // Default is 'voice', so nothing existing changes unless the user
+  // switches it. Remembered in localStorage across reloads.
+  const [replyMode, setReplyMode] = useState(() => {
+    try { return localStorage.getItem('mypersonalai-reply-mode') === 'text' ? 'text' : 'voice'; }
+    catch { return 'voice'; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('mypersonalai-reply-mode', replyMode); } catch { /* private mode */ }
+  }, [replyMode]);
   // Guards against double-sends: the same voice message or text must
   // never be sent twice, even if a button / release event fires twice.
   const sendingRef = useRef(false);
@@ -84,8 +96,10 @@ export default function Home() {
   };
 
   // Send a message — from voice (transcribed) or from typing — and get
-  // the reply spoken out loud. Used by both paths, so typed chats are
-  // saved and answered from history exactly like voice chats.
+  // the reply back. Used by both paths, so typed chats are saved and
+  // answered from history exactly like voice chats. The reply is
+  // spoken out loud only when replyMode is 'voice'; in 'text' mode
+  // the reply is shown as text only and nothing is spoken.
   const sendMessage = async (text) => {
     // No isBusy check here on purpose: when this is called from voice,
     // the closure still thinks recording is in progress (isRecording
@@ -96,6 +110,9 @@ export default function Home() {
     if (!text.trim()) return;
     if (sendingRef.current) return; // already sending this message
     sendingRef.current = true;
+    // Capture the mode at send time, so switching it mid-reply does
+    // not change how this reply comes back.
+    const mode = replyMode;
     try {
       setStatus('thinking');
       const history = [...messages, { role: 'user', content: text }];
@@ -113,12 +130,16 @@ export default function Home() {
           return [{ ...saved, preview: reply.slice(0, 80) }, ...rest];
         });
       } catch { /* chat still works even if saving fails */ }
-      setStatus('speaking');
-      // Reply is spoken by the browser's built-in voice — free, no TTS API.
-      // Speaking is non-blocking: if the browser voice fails or is
-      // interrupted, the chat text is already shown and saved, so do
-      // not pop up an error for it.
-      try { await speakWithBrowserVoice(reply); } catch { /* text reply already shown */ }
+      // Voice mode (existing behaviour): reply is spoken by the
+      // browser's built-in voice — free, no TTS API. Speaking is
+      // non-blocking: if the browser voice fails or is interrupted,
+      // the chat text is already shown and saved, so do not pop up
+      // an error for it. Text mode: skip speaking entirely — the
+      // reply stays as text in the chat, nothing is spoken.
+      if (mode === 'voice') {
+        setStatus('speaking');
+        try { await speakWithBrowserVoice(reply); } catch { /* text reply already shown */ }
+      }
     } catch (err) {
       alert(err.message || 'Something went wrong.');
     } finally { sendingRef.current = false; setStatus('idle'); }
@@ -174,8 +195,9 @@ export default function Home() {
 
   // Hands-free: called with the audio the auto-listener captured when
   // it heard you speak and then heard silence. Same path as the mic
-  // button — transcribe, chat, save, speak the reply — then listening
-  // resumes automatically when the status goes back to idle.
+  // button — transcribe, chat, save, then reply (spoken in voice
+  // mode, text only in text mode) — then listening resumes
+  // automatically when the status goes back to idle.
   const handleAutoSpeech = async (blob) => {
     try {
       if (!blob || blob.size < 200) { setStatus('idle'); return; }
@@ -263,8 +285,32 @@ export default function Home() {
             Backend is offline — in a terminal run <b>npm run dev:backend</b>, wait for “Server is listening on port 5001”, then refresh this page.
           </p>
         )}
-        <ChatWindow messages={messages} />
+        <ChatWindow messages={messages} replyMode={replyMode} />
         <StatusIndicator status={isRecording ? 'listening' : status} />
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 8, padding: '8px 20px 0' }}>
+          <button
+            type="button"
+            onClick={() => setReplyMode('voice')}
+            title="Voice → Voice and Text → Voice: the reply is spoken out loud"
+            style={{
+              padding: '8px 16px', borderRadius: 999, border: '1px solid #334155',
+              background: replyMode === 'voice' ? '#3b82f6' : '#1e293b', color: '#fff', cursor: 'pointer', fontSize: 14,
+            }}
+          >
+            🔊 Voice reply
+          </button>
+          <button
+            type="button"
+            onClick={() => setReplyMode('text')}
+            title="Voice → Text and Text → Text: the reply is shown as text only"
+            style={{
+              padding: '8px 16px', borderRadius: 999, border: '1px solid #334155',
+              background: replyMode === 'text' ? '#3b82f6' : '#1e293b', color: '#fff', cursor: 'pointer', fontSize: 14,
+            }}
+          >
+            💬 Text reply
+          </button>
+        </div>
         <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 20px 0' }}>
           <VoiceButton isRecording={isRecording} isBusy={micBusy} onPress={handlePress} onRelease={handleRelease} />
         </div>
@@ -286,7 +332,7 @@ export default function Home() {
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') handleSendText(); }}
-            placeholder="Type a message… the reply will be spoken out loud"
+            placeholder={replyMode === 'voice' ? 'Type a message… the reply will be spoken out loud' : 'Type a message… the reply will be shown as text'}
             disabled={isBusy}
             style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid #334155', background: '#0f172a', color: '#fff', outline: 'none' }}
           />
