@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import ChatWindow from '../components/ChatWindow.jsx';
 import VoiceButton from '../components/VoiceButton.jsx';
 import StatusIndicator from '../components/StatusIndicator.jsx';
@@ -9,10 +9,11 @@ import { speakWithBrowserVoice } from '../services/audioService.js';
 export default function Home() {
   const [messages, setMessages] = useState([]);
   const [status, setStatus] = useState('idle');
+  const pressStartedAtRef = useRef(0);
   const { isRecording, startRecording, stopRecording } = useVoice();
 
   const handlePress = async () => {
-    try { setStatus('listening'); await startRecording(); }
+    try { pressStartedAtRef.current = Date.now(); setStatus('listening'); await startRecording(); }
     catch { setStatus('idle'); alert('Microphone access is needed to record.'); }
   };
 
@@ -20,6 +21,15 @@ export default function Home() {
     try {
       const blob = await stopRecording();
       if (!blob) return;
+      // Groq Whisper needs at least 0.01s of audio. A quick tap sends
+      // almost nothing, so catch it here with a friendly message
+      // instead of a raw Groq "audio_too_short" error.
+      const heldMs = Date.now() - pressStartedAtRef.current;
+      if (heldMs < 700 || blob.size < 1000) {
+        setStatus('idle');
+        alert('That was too short — hold the mic button, speak a full sentence, then let go.');
+        return;
+      }
       setStatus('thinking');
       const text = await transcribeAudio(blob);
       if (!text.trim()) { setStatus('idle'); return; }
