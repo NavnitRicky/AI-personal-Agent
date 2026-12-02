@@ -44,7 +44,11 @@ export async function sendChatMessage(message, history = [], conversationId = nu
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message, history, conversationId }),
   });
-  return data.reply;
+  // Full response: { reply, memorySuggestion, forgetCandidates }.
+  // memorySuggestion is a pending memory the assistant noticed and
+  // wants approval for; forgetCandidates are saved memories matching
+  // a "forget my ..." request, awaiting confirmation.
+  return data;
 }
 
 // Saved chat history — stored on the backend in backend/data/history.json
@@ -70,6 +74,48 @@ export async function saveConversation(conversation) {
 
 export async function deleteConversation(id) {
   await apiFetch(`${API_URL}/api/history/${id}`, { method: 'DELETE' });
+  return true;
+}
+
+// Personal Memory System — stored in Supabase (backend only; the
+// service-role key never reaches this frontend). Memories are only
+// used by the AI after you approve them.
+export async function getMemoryConfigured() {
+  const data = await apiFetch(`${API_URL}/api/memory/configured`);
+  return data.configured;
+}
+
+export async function listMemories(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.category) qs.set('category', params.category);
+  if (params.status) qs.set('status', params.status);
+  if (params.search) qs.set('search', params.search);
+  if (params.limit) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() ? `?${qs}` : '';
+  const data = await apiFetch(`${API_URL}/api/memory${suffix}`);
+  return data.memories;
+}
+
+export async function createMemory(memory) {
+  const data = await apiFetch(`${API_URL}/api/memory`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(memory),
+  });
+  return data.memory;
+}
+
+export async function updateMemory(id, patch) {
+  const data = await apiFetch(`${API_URL}/api/memory/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  return data.memory;
+}
+
+export async function deleteMemory(id) {
+  await apiFetch(`${API_URL}/api/memory/${id}`, { method: 'DELETE' });
   return true;
 }
 

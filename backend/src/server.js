@@ -7,6 +7,7 @@ const express = require('express');
 const cors = require('cors');
 const voiceRoutes = require('./routes/voiceRoutes');
 const historyRoutes = require('./routes/historyRoutes');
+const memoryRoutes = require('./routes/memoryRoutes');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -22,6 +23,7 @@ app.get('/api/health', (req, res) =>
 
 app.use('/api/voice', voiceRoutes);
 app.use('/api/history', historyRoutes);
+app.use('/api/memory', memoryRoutes);
 app.use(errorHandler);
 
 app.listen(PORT, () => {

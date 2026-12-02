@@ -1,8 +1,10 @@
 const { GROQ_API_KEY, GROQ_API_URL, requireApiKey } = require('../config/groq');
 
 // Chat with Groq (free tier). `history` is the current conversation,
-// `memory` is recent messages from earlier saved conversations.
-async function getAIResponse(message, history = [], memory = []) {
+// `memory` is recent messages from earlier saved conversations,
+// `longTermMemories` is the user's APPROVED saved memories ranked as
+// relevant to this message (see memoryRetrieval.js).
+async function getAIResponse(message, history = [], memory = [], longTermMemories = []) {
   requireApiKey();
   if (!message || !message.trim()) throw new Error('Message is required.');
 
@@ -15,6 +17,10 @@ async function getAIResponse(message, history = [], memory = []) {
       role: 'system',
       content: `What you remember from earlier chats with this user (use it when relevant, do not repeat it back unless asked):\n${memoryText}`,
     });
+  }
+  if (longTermMemories.length) {
+    const { formatMemoriesForPrompt } = require('./memoryRetrieval');
+    messages.push({ role: 'system', content: formatMemoriesForPrompt(longTermMemories) });
   }
   messages.push(...history.slice(-20), { role: 'user', content: message });
 

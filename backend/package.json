@@ -1,1 +1,1 @@
-{"dependencies":{"cors":"^2.8.5","dotenv":"^17.2.1","express":"^5.1.0","multer":"^2.0.1"},"devDependencies":{"nodemon":"^3.1.10"},"main":"src/server.js","name":"mypersonalai-backend","scripts":{"dev":"nodemon src/server.js","start":"node src/server.js"},"version":"0.1.0"}
+{"dependencies":{"@supabase/supabase-js":"^2.120.0","cors":"^2.8.5","dotenv":"^17.2.1","express":"^5.1.0","multer":"^2.0.1"},"devDependencies":{"nodemon":"^3.1.10"},"main":"src/server.js","name":"mypersonalai-backend","scripts":{"dev":"nodemon src/server.js","start":"node src/server.js"},"version":"0.1.0"}

@@ -73,6 +73,34 @@ History API:
 - `POST /api/history` — save a chat `{ id, title, messages }`
 - `DELETE /api/history/:id` — delete one saved chat
 
+## Personal Memory System (Stage 3)
+
+The assistant remembers useful things about you — preferences, routines, instructions — and uses only the relevant ones when answering. Memories live in **Supabase**, never in the frontend, and the service-role key stays on the server.
+
+**Setup (one time):**
+1. Create a project at https://supabase.com/dashboard.
+2. Run `backend/supabase/migrations/001_create_memories.sql` in the Supabase Dashboard → SQL Editor (creates the `memories` table, indexes, and Row Level Security).
+3. In `backend/.env`, add `SUPABASE_URL` (Settings → API → Project URL) and `SUPABASE_SERVICE_ROLE_KEY` (Settings → API → Service role key). Never put the service-role key in frontend code or in git.
+4. Restart the backend. Until Supabase is connected, chat works exactly as before and Settings → Memory shows the setup steps.
+
+**How it works:**
+- **Creation:** after each reply, the assistant (Groq) looks for one thing you explicitly stated that is worth remembering long-term. It never guesses, never saves temporary info, and never stores passwords, keys, or OTPs. A new memory is saved as **pending** — nothing is used until you approve it.
+- **Approval:** a card appears under the reply — "Should I remember this?" — with **Remember this / Edit memory / Don't remember**. Pending memories can also be approved or rejected in Settings → Memory.
+- **Retrieval:** before each reply, the backend ranks your **approved** memories against your message (keyword + word-root overlap, importance, recency) and adds at most 5 to the AI context, within a token cap. Unrelated memories never affect replies.
+- **Duplicates:** a new candidate is checked against existing memories first, so you are never asked twice about the same preference.
+- **Forget:** say "forget my …" and the assistant shows the matching saved memories for you to confirm before deleting any of them.
+- **Manage:** Settings → Memory has a dashboard (saved / approved / pending), search, category filter, and add / edit / delete / approve / reject. Manually added memories are approved immediately because you added them yourself.
+
+Memory API:
+- `GET /api/memory/configured` — whether Supabase is connected
+- `GET /api/memory` — list (filters: `category`, `status`, `search`, `limit`)
+- `GET /api/memory/:id` — one memory
+- `POST /api/memory` — create `{ category, memory_key, memory_value, source, status, importance }`
+- `PATCH /api/memory/:id` — edit / approve / reject
+- `DELETE /api/memory/:id` — delete one memory
+
+Categories: `personal`, `preference`, `routine`, `instruction`, `context`. Statuses: `pending`, `approved`, `rejected`. Only approved memories are ever sent to the AI.
+
 ## Notes
 
 - No real API keys are committed. Only `backend/.env.example` is in the repo.

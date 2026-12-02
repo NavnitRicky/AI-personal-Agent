@@ -11,6 +11,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import MemoryManager from './MemoryManager.jsx';
 
 // Settings — every control here does something real. Nothing is a
 // placeholder: theme flips the app, voice settings feed the browser
@@ -236,6 +237,14 @@ export default function SettingsPanel({
                 <p className="text-xs leading-relaxed text-text-3">
                   {conversationCount} saved conversation{conversationCount === 1 ? '' : 's'} on this computer.
                 </p>
+              </Section>
+
+              <Section icon={Brain} title="Memory">
+                <p className="text-xs leading-relaxed text-text-3">
+                  Things the assistant remembers about you — preferences, routines, instructions.
+                  Only approved memories are used in replies. Nothing is saved without your approval.
+                </p>
+                <MemoryManager />
               </Section>
 
               <Section icon={Shield} title="Privacy & security">

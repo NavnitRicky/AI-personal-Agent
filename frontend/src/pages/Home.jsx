@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Menu, Moon, Settings as SettingsIcon, Sun } from 'lucide-react';
 import ChatWindow from '../components/ChatWindow.jsx';
 import Composer from '../components/Composer.jsx';
+import { ForgetCard, MemorySuggestionCard } from '../components/MemoryCards.jsx';
 import SettingsPanel from '../components/SettingsPanel.jsx';
 import Sidebar from '../components/Sidebar.jsx';
 import VoiceView from '../components/VoiceView.jsx';
@@ -14,6 +15,8 @@ import {
   getConversation,
   saveConversation,
   deleteConversation,
+  updateMemory,
+  deleteMemory,
   checkBackendHealth,
 } from '../services/apiService.js';
 import { speakWithBrowserVoice, stopAudio } from '../services/audioService.js';
@@ -71,6 +74,11 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [voiceViewOpen, setVoiceViewOpen] = useState(false);
+  // Personal Memory System: a pending memory the assistant noticed
+  // (awaiting Remember / Edit / Don't remember), and saved memories
+  // matching a "forget my ..." request (awaiting Remove / Keep).
+  const [memorySuggestion, setMemorySuggestion] = useState(null);
+  const [forgetCandidates, setForgetCandidates] = useState([]);
   const { theme, setTheme } = useTheme();
 
   // Guards against double-sends: the same voice message or text must
@@ -104,6 +112,8 @@ export default function Home() {
     setTextInput('');
     setCurrentId(newConversationId());
     setStatus('idle');
+    setMemorySuggestion(null);
+    setForgetCandidates([]);
   };
 
   const openConversation = async (id) => {
@@ -113,6 +123,8 @@ export default function Home() {
       setMessages(conv.messages || []);
       setTextInput('');
       setStatus('idle');
+      setMemorySuggestion(null);
+      setForgetCandidates([]);
       setMobileSidebarOpen(false);
     } catch (err) {
       alert(err.message || 'Could not open that chat.');
@@ -181,6 +193,43 @@ export default function Home() {
     }
   };
 
+  // Memory suggestion card actions — approve, reject, or edit-then-
+  // approve a pending memory. The card disappears after any of them.
+  const approveSuggestion = async (id) => {
+    try {
+      await updateMemory(id, { status: 'approved' });
+    } catch (err) {
+      alert(err.message || 'Could not save that memory.');
+    }
+    setMemorySuggestion(null);
+  };
+  const rejectSuggestion = async (id) => {
+    try {
+      await updateMemory(id, { status: 'rejected' });
+    } catch (err) {
+      alert(err.message || 'Could not reject that memory.');
+    }
+    setMemorySuggestion(null);
+  };
+  const editSuggestion = async (id, patch) => {
+    try {
+      await updateMemory(id, { ...patch, status: 'approved' });
+    } catch (err) {
+      alert(err.message || 'Could not save that memory.');
+    }
+    setMemorySuggestion(null);
+  };
+
+  // Forget card actions — delete only the confirmed memory.
+  const removeForgetCandidate = async (id) => {
+    try {
+      await deleteMemory(id);
+    } catch (err) {
+      alert(err.message || 'Could not delete that memory.');
+    }
+    setForgetCandidates((list) => list.filter((c) => c.id !== id));
+  };
+
   // Send a message — from voice (transcribed) or from typing — and get
   // the reply back. Used by both paths, so typed chats are saved and
   // answered from history exactly like voice chats.
@@ -202,8 +251,13 @@ export default function Home() {
       const history = [...messages, { role: 'user', content: text, createdAt: nowIso() }];
       setMessages(history);
       // The backend also uses earlier saved chats as memory, so the
-      // reply can be based on your history, not just this chat.
-      const reply = await sendChatMessage(text, stripForApi(history), currentId);
+      // reply can be based on your history, not just this chat. The
+      // response can also carry a pending memory suggestion and any
+      // saved memories matching a "forget my ..." request.
+      const chatResult = await sendChatMessage(text, stripForApi(history), currentId);
+      const reply = chatResult.reply;
+      setMemorySuggestion(chatResult.memorySuggestion || null);
+      setForgetCandidates(chatResult.forgetCandidates || []);
       const fullMessages = [...history, { role: 'assistant', content: reply, createdAt: nowIso() }];
       setMessages(fullMessages);
       await persistConversation(fullMessages, reply);
@@ -229,7 +283,10 @@ export default function Home() {
     try {
       setStatus('thinking');
       setMessages(historyUpToUser);
-      const reply = await sendChatMessage(userText, stripForApi(historyUpToUser), currentId);
+      const chatResult = await sendChatMessage(userText, stripForApi(historyUpToUser), currentId);
+      const reply = chatResult.reply;
+      setMemorySuggestion(chatResult.memorySuggestion || null);
+      setForgetCandidates(chatResult.forgetCandidates || []);
       const fullMessages = [...historyUpToUser, { role: 'assistant', content: reply, createdAt: nowIso() }];
       setMessages(fullMessages);
       await persistConversation(fullMessages, reply);
@@ -452,6 +509,23 @@ export default function Home() {
           onPrompt={sendMessage}
           onRegenerate={regenerateLast}
         />
+
+        {memorySuggestion && (
+          <MemorySuggestionCard
+            suggestion={memorySuggestion}
+            onApprove={approveSuggestion}
+            onReject={rejectSuggestion}
+            onEdit={editSuggestion}
+          />
+        )}
+
+        {forgetCandidates.length > 0 && (
+          <ForgetCard
+            candidates={forgetCandidates}
+            onRemove={removeForgetCandidate}
+            onKeep={() => setForgetCandidates([])}
+          />
+        )}
 
         <Composer
           textInput={textInput}
