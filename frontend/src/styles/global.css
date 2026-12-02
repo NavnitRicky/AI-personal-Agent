@@ -1,3 +1,121 @@
-* { box-sizing: border-box; }
-body { margin: 0; font-family: Inter, system-ui, sans-serif; background: #0f172a; color: #f1f5f9; }
-button { cursor: pointer; }
+@import "tailwindcss";
+
+/*
+ * MyPersonalAI design tokens — Tailwind v4.
+ *
+ * Semantic colours are CSS variables so one set of utilities
+ * (bg-bg, bg-panel, text-text, border-border, …) flips between
+ * the light theme (:root) and the dark theme (.dark) with a single
+ * class on <html>. Dark is the default — index.html ships with
+ * class="dark" and the theme is persisted in localStorage.
+ */
+@theme inline {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel-2: var(--panel-2);
+  --color-sidebar: var(--sidebar);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+  --color-input: var(--input);
+  --color-bubble-ai: var(--bubble-ai);
+
+  --color-accent: #8b5cf6;
+  --color-accent-2: #3b82f6;
+  --color-accent-soft: var(--accent-soft);
+
+  --shadow-soft: 0 8px 30px rgb(0 0 0 / 0.12);
+  --shadow-lift: 0 16px 40px rgb(0 0 0 / 0.22);
+
+  --animate-pulse-ring: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+
+  @keyframes pulse-ring {
+    0% { box-shadow: 0 0 0 0 rgb(139 92 246 / 0.45); }
+    70% { box-shadow: 0 0 0 18px rgb(139 92 246 / 0); }
+    100% { box-shadow: 0 0 0 0 rgb(139 92 246 / 0); }
+  }
+}
+
+/* Light theme */
+:root {
+  --bg: #f4f4fa;
+  --panel: #ffffff;
+  --panel-2: #eeeef6;
+  --sidebar: #fafaff;
+  --border: #e3e3ef;
+  --text: #171724;
+  --text-2: #5b5b70;
+  --text-3: #9a9ab0;
+  --input: #ffffff;
+  --bubble-ai: #efeff7;
+  --accent-soft: rgb(139 92 246 / 0.12);
+  color-scheme: light;
+}
+
+/* Dark theme (default) — charcoal / black with purple + blue accents */
+.dark {
+  --bg: #08080f;
+  --panel: #10101c;
+  --panel-2: #171728;
+  --sidebar: #0b0b15;
+  --border: #23233a;
+  --text: #f2f2fa;
+  --text-2: #a5a5c0;
+  --text-3: #6d6d8a;
+  --input: #141424;
+  --bubble-ai: #171728;
+  --accent-soft: rgb(139 92 246 / 0.16);
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+::selection {
+  background: rgb(139 92 246 / 0.35);
+}
+
+/* Slim, theme-aware scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid #8b5cf6;
+  outline-offset: 2px;
+}
