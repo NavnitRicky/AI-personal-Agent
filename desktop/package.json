@@ -1,0 +1,1 @@
+{"dependencies":{"electron":"^33.0.0"},"main":"main.js","name":"mypersonalai-desktop","private":true,"scripts":{"start":"electron ."},"version":"0.1.0"}
