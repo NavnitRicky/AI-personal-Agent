@@ -33,7 +33,6 @@ export default function Home() {
   const [textInput, setTextInput] = useState('');
   const [handsFree, setHandsFree] = useState(false);
   const [backendOnline, setBackendOnline] = useState(true);
-  const pressStartedAtRef = useRef(0);
   // Guards against double-sends: the same voice message or text must
   // never be sent twice, even if a button / release event fires twice.
   const sendingRef = useRef(false);
@@ -133,7 +132,7 @@ export default function Home() {
   };
 
   const handlePress = async () => {
-    try { pressStartedAtRef.current = Date.now(); setStatus('listening'); await startRecording(); }
+    try { setStatus('listening'); await startRecording(); }
     catch (err) {
       setStatus('idle');
       alert(err?.name === 'NotAllowedError'
@@ -148,11 +147,14 @@ export default function Home() {
     try {
       const blob = await stopRecording();
       if (!blob) return;
-      // Groq Whisper needs at least 0.01s of audio. A quick tap sends
-      // almost nothing, so catch it here with a friendly message
-      // instead of a raw Groq "audio_too_short" error.
-      const heldMs = Date.now() - pressStartedAtRef.current;
-      if (heldMs < 700 || blob.size < 1000) {
+      // Only a near-empty recording (a quick tap, almost no audio) is
+      // rejected here. The old check also rejected anything held under
+      // 700ms or under 1000 bytes — a normal short sentence spoken
+      // quickly could fail that even though it was fine, and Groq only
+      // needs 0.01s of audio. So send anything real to Groq and let it
+      // decide; if it does say the audio is too short, show a
+      // friendly message instead of its raw error.
+      if (blob.size < 200) {
         setStatus('idle');
         alert('That was too short — hold the mic button, speak a full sentence, then let go.');
         return;
@@ -161,7 +163,9 @@ export default function Home() {
       if (!text.trim()) { setStatus('idle'); return; }
       await sendMessage(text);
     } catch (err) {
-      alert(err.message || 'Something went wrong.');
+      alert(/too short/i.test(err.message || '')
+        ? 'That was too short — hold the mic button, speak a full sentence, then let go.'
+        : (err.message || 'Something went wrong.'));
       setStatus('idle');
     } finally {
       releaseRef.current = false;
@@ -174,7 +178,7 @@ export default function Home() {
   // resumes automatically when the status goes back to idle.
   const handleAutoSpeech = async (blob) => {
     try {
-      if (!blob || blob.size < 1000) { setStatus('idle'); return; }
+      if (!blob || blob.size < 200) { setStatus('idle'); return; }
       setStatus('listening');
       const text = await transcribeAudio(blob);
       if (!text.trim()) { setStatus('idle'); return; }
