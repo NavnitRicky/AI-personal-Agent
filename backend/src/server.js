@@ -1,4 +1,8 @@
-require('dotenv').config();
+// Load backend/.env no matter which folder the server is started from.
+// Plain dotenv.config() only looks in the current working directory, so
+// starting from the project root would miss backend/.env and report
+// "GROQ_API_KEY is not set" even when the key is there.
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 const express = require('express');
 const cors = require('cors');
 const voiceRoutes = require('./routes/voiceRoutes');
