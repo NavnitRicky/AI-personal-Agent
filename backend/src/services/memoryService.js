@@ -7,7 +7,7 @@
 // backend/supabase/migrations/001_create_memories.sql (run it once in
 // the Supabase SQL Editor). The service-role key stays on the server.
 const { getSupabase, OWNER_ID } = require('../config/supabase');
-const { scoreMemory, tokenize } = require('./memoryRetrieval');
+const { tokenize, tokensMatch } = require('./memoryRetrieval');
 
 const CATEGORIES = ['personal', 'preference', 'routine', 'instruction', 'context'];
 const STATUSES = ['pending', 'approved', 'rejected'];
@@ -152,24 +152,29 @@ async function deleteMemory(id) {
   return count > 0;
 }
 
-// Duplicate check: same key, or a memory whose key+value overlaps
-// heavily with the candidate. Used before proposing a new memory so
-// the user is never asked twice about the same preference.
+// Duplicate check: same key, or a memory that is clearly the same
+// thing in different words. Deliberately strict — a shared generic
+// word like "preferred" must NOT count, or one preference would block
+// every other preference from ever being remembered. A duplicate is:
+// the same key, 2+ meaningful shared key words, or 1 shared key word
+// plus a shared value word.
+const GENERIC_KEY_WORDS = new Set(['preferred', 'favourite', 'favorite', 'usual', 'usually', 'normal', 'regular', 'general', 'personal']);
+
 function findSimilar(candidate, existing) {
-  const queryTokens = tokenize(`${candidate.memory_key} ${candidate.memory_value}`);
-  let best = null;
-  let bestScore = 0;
+  const candidateKeyTokens = tokenize(candidate.memory_key);
+  const candidateValueTokens = tokenize(candidate.memory_value);
   for (const m of existing || []) {
     if (m.status === 'rejected') continue;
     if (m.memory_key.toLowerCase() === candidate.memory_key.toLowerCase()) return m;
-    const score = scoreMemory(m, queryTokens);
-    if (score > bestScore) {
-      bestScore = score;
-      best = m;
-    }
+    const keyOverlap = tokenize(m.memory_key).filter(
+      (t) => !GENERIC_KEY_WORDS.has(t) && candidateKeyTokens.some((c) => tokensMatch(c, t))
+    );
+    const valueOverlap = tokenize(m.memory_value).filter(
+      (t) => candidateValueTokens.some((c) => tokensMatch(c, t))
+    );
+    if (keyOverlap.length >= 2 || (keyOverlap.length >= 1 && valueOverlap.length >= 1)) return m;
   }
-  // Overlap of 3+ weighted points means "same thing, different words".
-  return bestScore >= 3 ? best : null;
+  return null;
 }
 
 module.exports = {

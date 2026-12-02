@@ -80,4 +80,4 @@ function formatMemoriesForPrompt(memories, maxChars = 1200) {
   return text;
 }
 
-module.exports = { tokenize, scoreMemory, rankMemories, formatMemoriesForPrompt };
+module.exports = { tokenize, tokensMatch, scoreMemory, rankMemories, formatMemoriesForPrompt };
