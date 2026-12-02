@@ -33,6 +33,10 @@ export default function Home() {
   const pressStartedAtRef = useRef(0);
   const { isRecording, startRecording, stopRecording } = useVoice();
   const isBusy = status === 'thinking' || status === 'speaking' || isRecording;
+  // Mic button must NOT be disabled while recording: a disabled button
+  // never fires mouse-up, so releasing it would never stop recording.
+  // Only disable it while thinking / speaking.
+  const micBusy = status === 'thinking' || status === 'speaking';
 
   // Load saved chats from the backend on start.
   useEffect(() => {
@@ -73,7 +77,13 @@ export default function Home() {
   // the reply spoken out loud. Used by both paths, so typed chats are
   // saved and answered from history exactly like voice chats.
   const sendMessage = async (text) => {
-    if (!text.trim() || isBusy) return;
+    // No isBusy check here on purpose: when this is called from voice,
+    // the closure still thinks recording is in progress (isRecording
+    // was true when the release handler was created), so checking it
+    // would silently drop every voice message. The Send button and the
+    // mic button are already disabled while thinking / speaking, so
+    // double-sends are prevented by the UI instead.
+    if (!text.trim()) return;
     try {
       setStatus('thinking');
       const history = [...messages, { role: 'user', content: text }];
@@ -108,7 +118,12 @@ export default function Home() {
 
   const handlePress = async () => {
     try { pressStartedAtRef.current = Date.now(); setStatus('listening'); await startRecording(); }
-    catch { setStatus('idle'); alert('Microphone access is needed to record.'); }
+    catch (err) {
+      setStatus('idle');
+      alert(err?.name === 'NotAllowedError'
+        ? 'Microphone access is blocked. Allow the mic in Chrome (lock icon in the address bar > Site settings > Microphone > Allow), then reload the page.'
+        : `Microphone error: ${err?.message || 'Microphone access is needed to record.'}`);
+    }
   };
 
   const handleRelease = async () => {
@@ -181,7 +196,7 @@ export default function Home() {
         <ChatWindow messages={messages} />
         <StatusIndicator status={isRecording ? 'listening' : status} />
         <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 20px 0' }}>
-          <VoiceButton isRecording={isRecording} isBusy={isBusy} onPress={handlePress} onRelease={handleRelease} />
+          <VoiceButton isRecording={isRecording} isBusy={micBusy} onPress={handlePress} onRelease={handleRelease} />
         </div>
         <div style={{ display: 'flex', gap: 8, padding: 16, maxWidth: 720, margin: '0 auto', width: '100%' }}>
           <input
