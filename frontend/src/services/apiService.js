@@ -20,12 +20,7 @@ export async function sendChatMessage(message, history = []) {
   return data.reply;
 }
 
-export async function speakText(text) {
-  const res = await fetch(`${API_URL}/api/voice/speak`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
-  });
-  if (!res.ok) throw new Error('Speech failed');
-  return res.blob();
-}
+// Speak is handled in the browser now (audioService.speakWithBrowserVoice,
+// window.speechSynthesis) — free, no TTS API call. The backend
+// POST /api/voice/speak endpoint is kept for later use, but the UI does
+// not call it.

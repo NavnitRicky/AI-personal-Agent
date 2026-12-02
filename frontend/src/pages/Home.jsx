@@ -3,8 +3,8 @@ import ChatWindow from '../components/ChatWindow.jsx';
 import VoiceButton from '../components/VoiceButton.jsx';
 import StatusIndicator from '../components/StatusIndicator.jsx';
 import { useVoice } from '../hooks/useVoice.js';
-import { transcribeAudio, sendChatMessage, speakText } from '../services/apiService.js';
-import { playAudioBlob } from '../services/audioService.js';
+import { transcribeAudio, sendChatMessage } from '../services/apiService.js';
+import { speakWithBrowserVoice } from '../services/audioService.js';
 
 export default function Home() {
   const [messages, setMessages] = useState([]);
@@ -28,7 +28,8 @@ export default function Home() {
       const reply = await sendChatMessage(text, history);
       setMessages([...history, { role: 'assistant', content: reply }]);
       setStatus('speaking');
-      await playAudioBlob(await speakText(reply));
+      // Reply is spoken by the browser's built-in voice — free, no TTS API.
+      await speakWithBrowserVoice(reply);
     } catch (err) {
       alert(err.message || 'Something went wrong.');
     } finally { setStatus('idle'); }

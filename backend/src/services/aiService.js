@@ -1,6 +1,6 @@
-const { OPENAI_API_KEY, OPENAI_API_URL, requireApiKey } = require('../config/openai');
+const { GROQ_API_KEY, GROQ_API_URL, requireApiKey } = require('../config/groq');
 
-// Chat with OpenAI. `history` is [{ role: 'user'|'assistant', content: string }].
+// Chat with Groq (free tier). `history` is [{ role: 'user'|'assistant', content: string }].
 async function getAIResponse(message, history = []) {
   requireApiKey();
   if (!message || !message.trim()) throw new Error('Message is required.');
@@ -11,10 +11,10 @@ async function getAIResponse(message, history = []) {
     { role: 'user', content: message },
   ];
 
-  const res = await fetch(`${OPENAI_API_URL}/chat/completions`, {
+  const res = await fetch(`${GROQ_API_URL}/chat/completions`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${OPENAI_API_KEY}` },
-    body: JSON.stringify({ model: 'gpt-4o-mini', messages, max_tokens: 500 }),
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${GROQ_API_KEY}` },
+    body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages, max_tokens: 500 }),
   });
   if (!res.ok) throw new Error(`AI request failed: ${res.status} ${await res.text()}`);
   const data = await res.json();
