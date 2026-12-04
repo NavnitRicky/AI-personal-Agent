@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Mic, Square, X } from 'lucide-react';
+import MarkdownText from './MarkdownText.jsx';
 import VoiceOrb from './VoiceOrb.jsx';
 
 // Dedicated voice interaction screen. Every state shown here is real:
@@ -64,9 +65,9 @@ export default function VoiceView({
                   </p>
                 )}
                 {lastAssistantText && (
-                  <p className="text-[15px] leading-relaxed text-text">
-                    {lastAssistantText}
-                  </p>
+                  <div className="text-left text-[15px] leading-relaxed text-text">
+                    <MarkdownText text={lastAssistantText} />
+                  </div>
                 )}
               </div>
             )}
