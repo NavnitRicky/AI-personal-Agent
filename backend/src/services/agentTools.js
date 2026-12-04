@@ -28,11 +28,11 @@ async function summarizeWithGroq(instruction, material) {
         {
           role: 'system',
           content:
-            'You are MyPersonalAI. Summarize the collected web material below for the user\'s request. Organize with short headings and bullet points. Include source links (Markdown [title](url)) wherever a fact comes from a source. Only use facts from the material — do not invent details. If the material is thin, say so. Keep it useful and concise.',
+            'You are MyPersonalAI. Write a clean, professional summary of the collected web material for the user\'s request.\n\nFORMAT RULES — follow exactly:\n- Start with one short intro sentence.\n- Organize the findings under short ## headings, with bullet points under each. Use at most 15 bullets in total.\n- NEVER use a table. NEVER use <br> or any HTML. NEVER use a raw | character.\n- Only use facts from the material — do not invent details. If the material is thin, say so.\n- End with a ## Sources section that lists EVERY source from the material, one per line, as [title](url). This section is mandatory. If you are running out of space, shorten the findings — never drop the Sources section.',
         },
         { role: 'user', content: `Request: ${instruction}\n\nCollected material:\n${material}` },
       ],
-      max_tokens: 1200,
+      max_tokens: 2000,
     }),
   });
   if (!res.ok) throw new Error(`AI request failed: ${res.status}`);
@@ -41,14 +41,16 @@ async function summarizeWithGroq(instruction, material) {
 }
 
 function fallbackSummary(instruction, sources) {
-  const lines = [`Summary for: ${instruction}`, ''];
+  const lines = [`## Summary for: ${instruction}`, ''];
   for (const s of sources) {
     lines.push(`### ${s.title || s.url}`);
     if (s.snippet) lines.push(s.snippet);
     if (s.text) lines.push(s.text.slice(0, 400));
-    lines.push(`Source: ${s.url}`);
     lines.push('');
   }
+  lines.push('## Sources');
+  for (const s of sources) lines.push(`- [${s.title || s.url}](${s.url})`);
+  lines.push('');
   lines.push('(AI summary was unavailable, so this is the collected material organized by source.)');
   return lines.join('\n');
 }

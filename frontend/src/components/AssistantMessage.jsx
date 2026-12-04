@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy, RefreshCw, Sparkles } from 'lucide-react';
+import MarkdownText from './MarkdownText';
 
 function formatTime(iso) {
   if (!iso) return '';
@@ -29,8 +30,8 @@ export default function AssistantMessage({ text, createdAt, isLast, onRegenerate
         <Sparkles className="h-4 w-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="max-w-full rounded-3xl rounded-tl-lg bg-bubble-ai px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-text md:max-w-[85%]">
-          {text}
+        <div className="max-w-full rounded-3xl rounded-tl-lg bg-bubble-ai px-4 py-3 text-[15px] leading-relaxed break-words text-text md:max-w-[85%]">
+          <MarkdownText text={text} />
         </div>
         <div className="flex items-center gap-1 pt-1">
           {createdAt && <span className="px-1 text-[11px] text-text-3">{formatTime(createdAt)}</span>}

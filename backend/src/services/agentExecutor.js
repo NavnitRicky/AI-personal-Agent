@@ -158,6 +158,24 @@ async function executeTask(taskId) {
   });
 }
 
+// Guarantee the summary ends with a Sources section listing every
+// collected source as a Markdown link. The AI is told to include one,
+// but it can drop it or get cut off — the links must not depend on
+// the model remembering them. If the summary already has a Sources
+// section, the missing links are appended under it instead of adding
+// a second heading.
+function ensureSources(summary, sources) {
+  const list = (sources || []).filter((s) => s && s.url);
+  if (!list.length) return summary || '';
+  const text = summary || '';
+  const missing = list.filter((s) => !text.includes(s.url));
+  if (!missing.length) return text;
+  const lines = [text];
+  if (!/^##\s+Sources/m.test(text)) lines.push('', '## Sources');
+  for (const s of missing) lines.push(`- [${s.title || s.url}](${s.url})`);
+  return lines.join('\n');
+}
+
 // Finish a task whose steps all ran: build the summary and sources.
 function finishTask(taskId, toolResults, collectedSources) {
   const task = tasks.getTask(taskId);
@@ -166,7 +184,7 @@ function finishTask(taskId, toolResults, collectedSources) {
   let summary = '';
   let sources = collectedSources.map((s) => ({ title: s.title, url: s.url }));
   if (summaryStep && summaryStep.summary) {
-    summary = summaryStep.summary;
+    summary = ensureSources(summaryStep.summary, Array.isArray(summaryStep.sources) && summaryStep.sources.length ? summaryStep.sources : collectedSources);
     if (Array.isArray(summaryStep.sources)) sources = summaryStep.sources;
   } else if (toolResults.prepare_message) {
     const draft = toolResults.prepare_message;
@@ -227,4 +245,4 @@ async function finishApprovedTask(taskId) {
   });
 }
 
-module.exports = { executeTask, finishApprovedTask };
+module.exports = { executeTask, finishApprovedTask, ensureSources };

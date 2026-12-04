@@ -150,3 +150,42 @@ test('tasks: list returns newest first', () => {
   assert.ok(list.length >= 2);
   assert.ok(list[0].createdAt >= list[1].createdAt);
 });
+
+test('ensureSources: appends a Sources section with every missing link', () => {
+  const { ensureSources } = require('../src/services/agentExecutor');
+  const sources = [
+    { title: 'GeeksforGeeks', url: 'https://www.geeksforgeeks.org/reactjs/react-interview-questions/' },
+    { title: 'InterviewBit', url: 'https://www.interviewbit.com/react-interview-questions/' },
+  ];
+  const out = ensureSources('## Fundamentals\n- What is the virtual DOM?', sources);
+  assert.ok(out.includes('## Sources'));
+  assert.ok(out.includes('[GeeksforGeeks](https://www.geeksforgeeks.org/reactjs/react-interview-questions/)'));
+  assert.ok(out.includes('[InterviewBit](https://www.interviewbit.com/react-interview-questions/)'));
+});
+
+test('ensureSources: does not duplicate links already in the summary', () => {
+  const { ensureSources } = require('../src/services/agentExecutor');
+  const sources = [{ title: 'GFG', url: 'https://example.com/a' }];
+  const summary = '## Findings\n- See [GFG](https://example.com/a)\n\n## Sources\n- [GFG](https://example.com/a)';
+  const out = ensureSources(summary, sources);
+  assert.equal(out, summary);
+  assert.equal((out.match(/https:\/\/example\.com\/a/g) || []).length, 2);
+});
+
+test('ensureSources: adds only the missing link under an existing Sources heading', () => {
+  const { ensureSources } = require('../src/services/agentExecutor');
+  const sources = [
+    { title: 'A', url: 'https://example.com/a' },
+    { title: 'B', url: 'https://example.com/b' },
+  ];
+  const summary = '## Findings\n- x\n\n## Sources\n- [A](https://example.com/a)';
+  const out = ensureSources(summary, sources);
+  assert.equal((out.match(/## Sources/g) || []).length, 1);
+  assert.ok(out.includes('[B](https://example.com/b)'));
+});
+
+test('ensureSources: empty sources leave the summary untouched', () => {
+  const { ensureSources } = require('../src/services/agentExecutor');
+  assert.equal(ensureSources('hello', []), 'hello');
+  assert.equal(ensureSources('', []), '');
+});

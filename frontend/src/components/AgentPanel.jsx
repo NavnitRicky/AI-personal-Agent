@@ -1,10 +1,12 @@
 // Agent activity panel (Stage 4) — shows a running agent task inside
 // the chat: the execution plan, live progress, cancel, the approval
-// card when the agent needs permission, and the results with source
-// links when it finishes. Renders Markdown links [title](url) as real
-// links; everything else is plain text.
+// card when the agent needs permission, and the results when it
+// finishes. Results render as Markdown (headings, bullets, links),
+// so a summary always looks organised; its Sources section carries
+// the links, so there is no separate sources list.
 import { AlertTriangle, Check, ChevronDown, ChevronUp, Loader2, ShieldAlert, X } from 'lucide-react';
 import { useState } from 'react';
+import MarkdownText from './MarkdownText';
 
 const STATUS_LABEL = {
   pending: 'Queued',
@@ -25,26 +27,6 @@ const STATUS_STYLE = {
   failed: 'bg-red-500/15 text-red-400',
   cancelled: 'bg-panel-2 text-text-3',
 };
-
-// Render [title](url) Markdown links as <a>, keep the rest as text.
-function renderRichText(text) {
-  const parts = [];
-  const re = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
-  let last = 0;
-  let m;
-  let key = 0;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > last) parts.push(text.slice(last, m.index));
-    parts.push(
-      <a key={key++} href={m[2]} target="_blank" rel="noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">
-        {m[1]}
-      </a>
-    );
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) parts.push(text.slice(last));
-  return parts;
-}
 
 function StepRow({ step, index }) {
   const icon =
@@ -78,7 +60,6 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
   const progress =
     task.totalSteps > 0 ? Math.round(((task.stepIndex || 0) + (done ? 1 : 0)) / task.totalSteps * 100) : active ? 10 : 100;
   const steps = Array.isArray(task.steps) ? task.steps : [];
-  const sources = Array.isArray(task.sources) ? task.sources : [];
 
   return (
     <div className="mx-3 mb-3 overflow-hidden rounded-2xl border border-border bg-panel shadow-lg md:mx-5">
@@ -168,7 +149,9 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
             {task.approvalDescription || 'This task wants to do something that needs your permission.'}
           </p>
           {task.summary && (
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-text-2">{renderRichText(task.summary)}</p>
+            <div className="mt-2 text-sm leading-relaxed text-text-2">
+              <MarkdownText text={task.summary} />
+            </div>
           )}
           <div className="mt-3 flex gap-2">
             <button
@@ -202,21 +185,9 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
       {(done || (task.summary && !awaiting)) && task.summary && (
         <div className="px-4 py-3">
           <p className="text-xs font-semibold text-text-2">Result</p>
-          <div className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed break-words text-text">{renderRichText(task.summary)}</div>
-          {sources.length > 0 && (
-            <div className="mt-3">
-              <p className="text-xs font-semibold text-text-2">Sources</p>
-              <ul className="mt-1 space-y-1">
-                {sources.map((s, i) => (
-                  <li key={i} className="truncate text-sm">
-                    <a href={s.url} target="_blank" rel="noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">
-                      {s.title || s.url}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          <div className="mt-1.5 text-sm leading-relaxed break-words text-text">
+            <MarkdownText text={task.summary} />
+          </div>
         </div>
       )}
     </div>

@@ -44,6 +44,19 @@ function newConversationId() {
     : `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+// Strip Markdown formatting before speaking, so the voice reads
+// words, not symbols ("hash hash Sources", "bracket title close
+// bracket"). Links become their title text; headings, emphasis and
+// table pipes are dropped.
+function stripMarkdownForSpeech(text) {
+  return (text || '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_~`#>|]/g, '')
+    .replace(/\n+/g, '. ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function chatTitle(messages) {
   const firstUser = messages.find((m) => m.role === 'user');
   return (firstUser?.content || 'New chat').slice(0, 60);
@@ -212,7 +225,7 @@ export default function Home() {
     if (mode !== 'voice') return;
     setStatus('speaking');
     try {
-      await speakWithBrowserVoice(reply, { rate: voiceRate, pitch: voicePitch, voiceName });
+      await speakWithBrowserVoice(stripMarkdownForSpeech(reply), { rate: voiceRate, pitch: voicePitch, voiceName });
     } catch {
       /* text reply already shown */
     }
