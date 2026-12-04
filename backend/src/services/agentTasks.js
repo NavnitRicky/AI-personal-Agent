@@ -1,0 +1,209 @@
+// Agent task store (Stage 4).
+//
+// Source of truth for live status: an in-memory registry, so tasks
+// keep working even when Supabase is down. Every transition is also
+// persisted to the Supabase `agent_tasks` table (best-effort — a
+// database failure never breaks a running task; it is recorded on
+// the task instead). Same single-owner pattern as the memory system:
+// OWNER_ID from config/supabase.js until auth exists.
+//
+// Statuses: pending → planning → running → completed | failed |
+// cancelled, with awaiting_approval as a pause before any
+// consequential step. Tasks run one at a time (serial queue) so the
+// browser — and the machine — is never overloaded.
+//
+// Approval: approveTask / rejectTask only act on a task that is
+// actually awaiting_approval. The executor checks the approval
+// before running a gated step, never after.
+const crypto = require('crypto');
+const { getSupabase, isSupabaseConfigured, OWNER_ID } = require('../config/supabase');
+
+const STATUSES = ['pending', 'planning', 'awaiting_approval', 'running', 'completed', 'failed', 'cancelled'];
+
+const tasks = new Map();
+
+// Serial queue: agent tasks execute one at a time.
+let queue = Promise.resolve();
+function enqueue(fn) {
+  const run = queue.then(fn, fn);
+  queue = run.catch(() => {});
+  return run;
+}
+
+function newId() {
+  return typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function publicTask(task) {
+  if (!task) return null;
+  const { ...copy } = task;
+  return copy;
+}
+
+// --- Supabase persistence (best-effort) ---
+async function persist(task) {
+  if (!isSupabaseConfigured()) return;
+  try {
+    const db = getSupabase();
+    const row = {
+      id: task.id,
+      user_id: OWNER_ID,
+      instruction: task.instruction,
+      execution_plan: task.plan || null,
+      status: task.status,
+      current_step: task.currentStep || null,
+      tool_name: task.currentTool || null,
+      tool_results: task.toolResults || null,
+      approval_required: Boolean(task.approvalRequired),
+      approved_at: task.approvedAt || null,
+      error_message: task.errorMessage || null,
+      created_at: task.createdAt,
+      updated_at: task.updatedAt,
+      completed_at: task.completedAt || null,
+    };
+    const { error } = await db.from('agent_tasks').upsert(row, { onConflict: 'id' });
+    if (error) throw new Error(error.message);
+  } catch (err) {
+    // Persistence must never break a task. Record it on the task so
+    // the user can see history is local-only right now.
+    task.persistError = `Could not save to Supabase: ${err.message}`;
+  }
+}
+
+function createTask(instruction) {
+  const task = {
+    id: newId(),
+    instruction: (instruction || '').trim(),
+    plan: null,
+    status: 'pending',
+    currentStep: null,
+    currentTool: null,
+    stepIndex: 0,
+    totalSteps: 0,
+    steps: [],
+    toolResults: null,
+    summary: null,
+    sources: [],
+    approvalRequired: false,
+    approvalDescription: '',
+    approvedAt: null,
+    errorMessage: null,
+    createdAt: nowIso(),
+    updatedAt: nowIso(),
+    completedAt: null,
+  };
+  tasks.set(task.id, task);
+  persist(task);
+  return publicTask(task);
+}
+
+function getTask(id) {
+  return publicTask(tasks.get(id) || null);
+}
+
+function listTasks(limit = 20) {
+  return [...tasks.values()]
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+    .slice(0, limit)
+    .map(publicTask);
+}
+
+// Load recent tasks from Supabase into memory (used at startup so
+// history survives a backend restart). Best-effort.
+async function loadFromSupabase(limit = 20) {
+  if (!isSupabaseConfigured()) return 0;
+  try {
+    const db = getSupabase();
+    const { data, error } = await db
+      .from('agent_tasks')
+      .select('*')
+      .eq('user_id', OWNER_ID)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) throw new Error(error.message);
+    let loaded = 0;
+    for (const row of data || []) {
+      if (tasks.has(row.id)) continue;
+      // A task that was running when the backend stopped can never
+      // finish — mark it failed so history is honest.
+      const status = row.status === 'running' || row.status === 'planning' || row.status === 'awaiting_approval'
+        ? 'failed'
+        : row.status;
+      tasks.set(row.id, {
+        id: row.id,
+        instruction: row.instruction,
+        plan: row.execution_plan,
+        status,
+        currentStep: row.current_step,
+        currentTool: row.tool_name,
+        stepIndex: 0,
+        totalSteps: Array.isArray(row.execution_plan?.steps) ? row.execution_plan.steps.length : 0,
+        steps: [],
+        toolResults: row.tool_results,
+        summary: row.tool_results?.summary || null,
+        sources: row.tool_results?.sources || [],
+        approvalRequired: Boolean(row.approval_required),
+        approvalDescription: row.execution_plan?.approvalDescription || '',
+        approvedAt: row.approved_at,
+        errorMessage: status === 'failed' && !row.error_message ? 'Backend restarted while this task was running.' : row.error_message,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        completedAt: row.completed_at,
+      });
+      loaded += 1;
+    }
+    return loaded;
+  } catch {
+    return 0;
+  }
+}
+
+function updateTask(id, patch) {
+  const task = tasks.get(id);
+  if (!task) return null;
+  Object.assign(task, patch, { updatedAt: nowIso() });
+  if (['completed', 'failed', 'cancelled'].includes(task.status) && !task.completedAt) {
+    task.completedAt = nowIso();
+  }
+  persist(task);
+  return publicTask(task);
+}
+
+// A task may only be cancelled while it is still active. Returns the
+// updated task, or null when it cannot be cancelled.
+function cancelTask(id) {
+  const task = tasks.get(id);
+  if (!task) return null;
+  if (!['pending', 'planning', 'awaiting_approval', 'running'].includes(task.status)) return publicTask(task);
+  task.cancelRequested = true;
+  return updateTask(id, { status: 'cancelled', errorMessage: 'Cancelled by the user.' });
+}
+
+function approveTask(id) {
+  const task = tasks.get(id);
+  if (!task || task.status !== 'awaiting_approval') return null;
+  return updateTask(id, { status: 'running', approvedAt: nowIso(), approvalRequired: false });
+}
+
+function rejectTask(id) {
+  const task = tasks.get(id);
+  if (!task || task.status !== 'awaiting_approval') return null;
+  return updateTask(id, { status: 'cancelled', errorMessage: 'Rejected by the user — the action was not performed.' });
+}
+
+module.exports = {
+  STATUSES,
+  createTask,
+  getTask,
+  listTasks,
+  loadFromSupabase,
+  updateTask,
+  cancelTask,
+  approveTask,
+  rejectTask,
+  enqueue,
+};

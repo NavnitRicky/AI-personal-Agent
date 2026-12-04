@@ -1,0 +1,224 @@
+// Agent activity panel (Stage 4) — shows a running agent task inside
+// the chat: the execution plan, live progress, cancel, the approval
+// card when the agent needs permission, and the results with source
+// links when it finishes. Renders Markdown links [title](url) as real
+// links; everything else is plain text.
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Loader2, ShieldAlert, X } from 'lucide-react';
+import { useState } from 'react';
+
+const STATUS_LABEL = {
+  pending: 'Queued',
+  planning: 'Planning',
+  awaiting_approval: 'Needs your approval',
+  running: 'Working',
+  completed: 'Completed',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
+const STATUS_STYLE = {
+  pending: 'bg-panel-2 text-text-2',
+  planning: 'bg-blue-500/15 text-blue-400',
+  awaiting_approval: 'bg-amber-500/15 text-amber-400',
+  running: 'bg-violet-500/15 text-violet-300',
+  completed: 'bg-green-500/15 text-green-400',
+  failed: 'bg-red-500/15 text-red-400',
+  cancelled: 'bg-panel-2 text-text-3',
+};
+
+// Render [title](url) Markdown links as <a>, keep the rest as text.
+function renderRichText(text) {
+  const parts = [];
+  const re = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  let last = 0;
+  let m;
+  let key = 0;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    parts.push(
+      <a key={key++} href={m[2]} target="_blank" rel="noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">
+        {m[1]}
+      </a>
+    );
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+function StepRow({ step, index }) {
+  const icon =
+    step.status === 'completed' ? (
+      <Check className="h-4 w-4 text-green-400" />
+    ) : step.status === 'failed' ? (
+      <X className="h-4 w-4 text-red-400" />
+    ) : step.status === 'running' ? (
+      <Loader2 className="h-4 w-4 animate-spin text-violet-300" />
+    ) : (
+      <span className="flex h-4 w-4 items-center justify-center rounded-full border border-border text-[10px] text-text-3">{index + 1}</span>
+    );
+  return (
+    <li className="flex items-start gap-2 py-1">
+      <span className="mt-0.5 shrink-0">{icon}</span>
+      <div className="min-w-0">
+        <p className="text-sm text-text">{step.purpose || step.tool}</p>
+        {step.error && <p className="mt-0.5 text-xs text-red-400">{step.error}</p>}
+      </div>
+    </li>
+  );
+}
+
+export default function AgentPanel({ task, onCancel, onApprove, onReject, onClose }) {
+  const [showPlan, setShowPlan] = useState(true);
+  if (!task) return null;
+  const active = ['pending', 'planning', 'running'].includes(task.status);
+  const awaiting = task.status === 'awaiting_approval';
+  const done = task.status === 'completed';
+  const failed = task.status === 'failed';
+  const progress =
+    task.totalSteps > 0 ? Math.round(((task.stepIndex || 0) + (done ? 1 : 0)) / task.totalSteps * 100) : active ? 10 : 100;
+  const steps = Array.isArray(task.steps) ? task.steps : [];
+  const sources = Array.isArray(task.sources) ? task.sources : [];
+
+  return (
+    <div className="mx-3 mb-3 overflow-hidden rounded-2xl border border-border bg-panel shadow-lg md:mx-5">
+      {/* Header: task name + status + cancel/close */}
+      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+        {active ? (
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-violet-300" />
+        ) : awaiting ? (
+          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
+        ) : done ? (
+          <Check className="h-4 w-4 shrink-0 text-green-400" />
+        ) : (
+          <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold text-text">Agent task</p>
+          <p className="truncate text-xs text-text-3">{task.instruction}</p>
+        </div>
+        <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${STATUS_STYLE[task.status] || STATUS_STYLE.pending}`}>
+          {STATUS_LABEL[task.status] || task.status}
+        </span>
+        {active && (
+          <button
+            type="button"
+            onClick={onCancel}
+            title="Cancel task"
+            aria-label="Cancel task"
+            className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-text-2 transition hover:bg-panel-2 hover:text-text"
+          >
+            Cancel
+          </button>
+        )}
+        {!active && !awaiting && (
+          <button
+            type="button"
+            onClick={onClose}
+            title="Close panel"
+            aria-label="Close panel"
+            className="shrink-0 rounded-lg p-1 text-text-3 transition hover:bg-panel-2 hover:text-text"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Progress */}
+      {(active || awaiting) && (
+        <div className="border-b border-border px-4 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <p className="min-w-0 flex-1 truncate text-xs text-text-2">{task.currentStep || 'Working…'}</p>
+            <p className="shrink-0 text-xs text-text-3">{progress}%</p>
+          </div>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-panel-2">
+            <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-blue-500 transition-all" style={{ width: `${progress}%` }} />
+          </div>
+        </div>
+      )}
+
+      {/* Execution plan */}
+      {steps.length > 0 && (
+        <div className="border-b border-border px-4 py-2">
+          <button
+            type="button"
+            onClick={() => setShowPlan((v) => !v)}
+            className="flex w-full items-center justify-between py-1 text-left text-xs font-semibold text-text-2"
+          >
+            Execution plan ({steps.filter((s) => s.status === 'completed').length}/{steps.length} steps)
+            {showPlan ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+          {showPlan && (
+            <ul className="pb-1">
+              {steps.map((step, i) => (
+                <StepRow key={i} step={step} index={i} />
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* Approval card */}
+      {awaiting && (
+        <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-3">
+          <p className="flex items-center gap-2 text-sm font-semibold text-amber-300">
+            <ShieldAlert className="h-4 w-4" /> Approval needed
+          </p>
+          <p className="mt-1 text-sm leading-relaxed text-text">
+            {task.approvalDescription || 'This task wants to do something that needs your permission.'}
+          </p>
+          {task.summary && (
+            <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-text-2">{renderRichText(task.summary)}</p>
+          )}
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={onApprove}
+              className="rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90"
+            >
+              Approve
+            </button>
+            <button
+              type="button"
+              onClick={onReject}
+              className="rounded-xl border border-border bg-panel px-4 py-2 text-sm font-medium text-text transition hover:bg-panel-2"
+            >
+              Reject
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-text-3">Nothing will happen until you approve. Rejecting cancels the task.</p>
+        </div>
+      )}
+
+      {/* Error */}
+      {failed && task.errorMessage && (
+        <div className="border-b border-border px-4 py-3">
+          <p className="text-sm text-red-400">{task.errorMessage}</p>
+          <p className="mt-1 text-xs text-text-3">The task did not complete. Try again, or rephrase the request.</p>
+        </div>
+      )}
+
+      {/* Results */}
+      {(done || (task.summary && !awaiting)) && task.summary && (
+        <div className="px-4 py-3">
+          <p className="text-xs font-semibold text-text-2">Result</p>
+          <div className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed break-words text-text">{renderRichText(task.summary)}</div>
+          {sources.length > 0 && (
+            <div className="mt-3">
+              <p className="text-xs font-semibold text-text-2">Sources</p>
+              <ul className="mt-1 space-y-1">
+                {sources.map((s, i) => (
+                  <li key={i} className="truncate text-sm">
+                    <a href={s.url} target="_blank" rel="noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">
+                      {s.title || s.url}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

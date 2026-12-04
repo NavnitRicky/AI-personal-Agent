@@ -8,6 +8,7 @@ const cors = require('cors');
 const voiceRoutes = require('./routes/voiceRoutes');
 const historyRoutes = require('./routes/historyRoutes');
 const memoryRoutes = require('./routes/memoryRoutes');
+const agentRoutes = require('./routes/agentRoutes');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -24,9 +25,16 @@ app.get('/api/health', (req, res) =>
 app.use('/api/voice', voiceRoutes);
 app.use('/api/history', historyRoutes);
 app.use('/api/memory', memoryRoutes);
+app.use('/api/agent', agentRoutes);
 app.use(errorHandler);
 
 app.listen(PORT, () => {
   console.log(`Server is listening on port ${PORT}`);
   console.log(`Health check: http://localhost:${PORT}/api/health`);
+  // Restore recent agent task history from Supabase (best-effort;
+  // tasks still work with in-memory history only when it is down).
+  const { loadFromSupabase } = require('./services/agentTasks');
+  loadFromSupabase().then((n) => {
+    if (n) console.log(`Restored ${n} agent task(s) from Supabase.`);
+  });
 });

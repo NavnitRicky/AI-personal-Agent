@@ -1,0 +1,69 @@
+// Agent task history (Stage 4) — recent tasks from the backend, so a
+// task survives a refresh. Shown in Settings → Agent tasks.
+import { useEffect, useState } from 'react';
+import { listAgentTasks } from '../services/apiService.js';
+
+const STATUS_DOT = {
+  completed: 'bg-green-400',
+  failed: 'bg-red-400',
+  cancelled: 'bg-panel-2',
+  awaiting_approval: 'bg-amber-400',
+  running: 'bg-violet-400',
+  planning: 'bg-blue-400',
+  pending: 'bg-panel-2',
+};
+
+function formatTime(iso) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+export default function AgentTaskHistory({ refreshKey }) {
+  const [tasks, setTasks] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    listAgentTasks(10)
+      .then((list) => {
+        if (!cancelled) setTasks(list || []);
+      })
+      .catch(() => {
+        if (!cancelled) setTasks([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshKey]);
+
+  if (loading) return <p className="text-xs text-text-3">Loading tasks…</p>;
+  if (!tasks.length) {
+    return (
+      <p className="text-xs leading-relaxed text-text-3">
+        No agent tasks yet. Ask the assistant to search the web or open a website — for example,
+        “Search for the latest React interview questions” — and the task will show up here.
+      </p>
+    );
+  }
+
+  return (
+    <ul className="space-y-2">
+      {tasks.map((t) => (
+        <li key={t.id} className="rounded-xl border border-border bg-bg px-3 py-2">
+          <div className="flex items-center gap-2">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[t.status] || STATUS_DOT.pending}`} />
+            <p className="min-w-0 flex-1 truncate text-sm text-text">{t.instruction}</p>
+            <span className="shrink-0 text-[11px] text-text-3">{formatTime(t.createdAt)}</span>
+          </div>
+          <p className="mt-0.5 pl-4 text-xs text-text-3">
+            {t.status === 'completed' ? 'Completed' : t.status === 'failed' ? `Failed${t.errorMessage ? ` — ${t.errorMessage}` : ''}` : t.status === 'cancelled' ? 'Cancelled' : t.status === 'awaiting_approval' ? 'Waiting for approval' : t.currentStep || t.status}
+          </p>
+        </li>
+      ))}
+    </ul>
+  );
+}

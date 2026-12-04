@@ -1,0 +1,152 @@
+// Stage 4 agent unit tests — run with: node --test tests/agent.test.js
+// (from backend/). No browser, no Groq, no Supabase needed: these
+// cover URL safety, planning, the tool registry and the task
+// lifecycle. Live browser tests are in agent-live-test.js.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { validateUrl, isBlockedIp } = require('../src/services/urlSafety');
+const { rankResults } = require('../src/services/browserService');
+const { ruleBasedPlan, classifySensitivity, extractUrls } = require('../src/services/agentPlanner');
+const { listTools, getTool, runTool } = require('../src/services/agentTools');
+const tasks = require('../src/services/agentTasks');
+
+// --- URL safety ---
+test('urlSafety blocks private and local addresses', () => {
+  assert.equal(isBlockedIp('127.0.0.1'), true);
+  assert.equal(isBlockedIp('192.168.1.1'), true);
+  assert.equal(isBlockedIp('10.0.0.5'), true);
+  assert.equal(isBlockedIp('169.254.169.254'), true); // cloud metadata
+  assert.equal(isBlockedIp('::1'), true);
+  assert.equal(isBlockedIp('8.8.8.8'), false);
+  assert.equal(isBlockedIp('93.184.216.34'), false);
+});
+
+test('urlSafety rejects non-http(s) schemes and embedded credentials', async () => {
+  await assert.rejects(() => validateUrl('file:///etc/passwd'), /Only http and https/);
+  await assert.rejects(() => validateUrl('javascript:alert(1)'), /Only http and https/);
+  await assert.rejects(() => validateUrl('https://user:pass@example.com/'), /embedded credentials/);
+  await assert.rejects(() => validateUrl('http://localhost:5001/api/health'), /not allowed|not public/);
+  await assert.rejects(() => validateUrl('https://169.254.169.254/latest/meta-data/'), /not allowed|not public/);
+  await assert.rejects(() => validateUrl('not a url'), /Not a valid URL/);
+});
+
+test('urlSafety allows a public https URL', async () => {
+  const url = await validateUrl('https://example.com/some/page');
+  assert.equal(url, 'https://example.com/some/page');
+});
+
+test('rankResults puts the most topical results first', () => {
+  const ranked = rankResults('React interview questions', [
+    { title: 'React', url: 'https://react.dev/', snippet: 'The library for web and native user interfaces.' },
+    { title: 'React Interview Questions and Answers - GeeksforGeeks', url: 'https://example.com/gfg', snippet: 'Top React interview questions with answers.' },
+    { title: 'Fox News - Breaking News Updates', url: 'https://example.com/fox', snippet: 'Latest current news.' },
+    { title: '70+ React Interview Questions (2026) - InterviewBit', url: 'https://example.com/ib', snippet: 'React interview questions and answers.' },
+  ]);
+  assert.equal(ranked[0].url, 'https://example.com/gfg');
+  assert.equal(ranked[1].url, 'https://example.com/ib');
+  assert.equal(ranked[ranked.length - 1].url, 'https://example.com/fox');
+});
+
+// --- Planner (rule-based fallback) ---
+test('planner: web research produces search + summary steps', () => {
+  const plan = ruleBasedPlan('Search the latest React interview questions and give me a summary');
+  assert.equal(plan.kind, 'web_research');
+  assert.ok(plan.steps.some((s) => s.tool === 'web_search' || s.tool === 'browser_search'));
+  assert.ok(plan.steps.some((s) => s.tool === 'summarize_results'));
+  assert.equal(plan.needsApproval, false);
+});
+
+test('planner: a URL produces an open step', () => {
+  const plan = ruleBasedPlan('Open https://example.com and summarize it');
+  assert.equal(plan.kind, 'open_page');
+  assert.equal(plan.steps[0].tool, 'browser_open');
+  assert.equal(plan.steps[0].args.url, 'https://example.com');
+});
+
+test('planner: preparing a message produces a draft step', () => {
+  const plan = ruleBasedPlan('Prepare a message for Raushan');
+  assert.equal(plan.kind, 'prepare_message');
+  assert.equal(plan.steps[0].tool, 'prepare_message');
+});
+
+test('planner: a plain question produces no tool steps', () => {
+  const plan = ruleBasedPlan('What is the capital of France?');
+  assert.equal(plan.kind, 'answer');
+  assert.deepEqual(plan.steps, []);
+});
+
+test('planner: a vague "check this" is not treated as web research', () => {
+  const plan = ruleBasedPlan('Check this code for me');
+  assert.equal(plan.kind, 'answer');
+  assert.deepEqual(plan.steps, []);
+});
+
+test('planner: sending a message needs approval', () => {
+  const plan = ruleBasedPlan('Send a WhatsApp message to Raushan');
+  assert.equal(plan.needsApproval, true);
+  assert.match(plan.approvalDescription, /Send/);
+});
+
+test('classifySensitivity flags consequential actions only', () => {
+  assert.equal(classifySensitivity('Send an email to the team').sensitive, true);
+  assert.equal(classifySensitivity('Buy the course now').sensitive, true);
+  assert.equal(classifySensitivity('Delete my account').sensitive, true);
+  assert.equal(classifySensitivity('Search for React jobs').sensitive, false);
+  assert.equal(classifySensitivity('What is the weather today?').sensitive, false);
+});
+
+test('extractUrls finds http(s) links', () => {
+  assert.deepEqual(extractUrls('see https://example.com/a and www.test.org/b'), [
+    'https://example.com/a',
+    'https://www.test.org/b',
+  ]);
+});
+
+// --- Tool registry ---
+test('tool registry lists the Stage 4 tools, all read-only', () => {
+  const names = listTools().map((t) => t.name).sort();
+  assert.deepEqual(names, [
+    'browser_extract',
+    'browser_open',
+    'browser_search',
+    'prepare_message',
+    'summarize_results',
+    'web_search',
+  ]);
+  assert.ok(listTools().every((t) => t.readOnly === true));
+});
+
+test('runTool refuses unknown tools', async () => {
+  await assert.rejects(() => runTool('delete_everything', {}), /Unknown tool/);
+  assert.equal(getTool('web_search').description.length > 0, true);
+});
+
+// --- Task lifecycle + approval gates ---
+test('tasks: create, approve/reject only work from awaiting_approval', () => {
+  const t = tasks.createTask('test instruction');
+  assert.equal(t.status, 'pending');
+  assert.equal(tasks.approveTask(t.id), null); // not awaiting approval
+  assert.equal(tasks.rejectTask(t.id), null);
+  tasks.updateTask(t.id, { status: 'awaiting_approval', approvalRequired: true });
+  const approved = tasks.approveTask(t.id);
+  assert.equal(approved.status, 'running');
+  assert.ok(approved.approvedAt);
+  // Second approval no longer applies (not awaiting anymore).
+  assert.equal(tasks.approveTask(t.id), null);
+});
+
+test('tasks: reject cancels, cancel is a no-op once finished', () => {
+  const t = tasks.createTask('another test');
+  tasks.updateTask(t.id, { status: 'awaiting_approval', approvalRequired: true });
+  const rejected = tasks.rejectTask(t.id);
+  assert.equal(rejected.status, 'cancelled');
+  const again = tasks.cancelTask(t.id);
+  assert.equal(again.status, 'cancelled'); // stays cancelled
+});
+
+test('tasks: list returns newest first', () => {
+  const list = tasks.listTasks(5);
+  assert.ok(list.length >= 2);
+  assert.ok(list[0].createdAt >= list[1].createdAt);
+});

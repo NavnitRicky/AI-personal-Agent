@@ -101,6 +101,34 @@ Memory API:
 
 Categories: `personal`, `preference`, `routine`, `instruction`, `context`. Statuses: `pending`, `approved`, `rejected`. Only approved memories are ever sent to the AI.
 
+## AI Agent with browser automation (Stage 4)
+
+Ask the assistant to do web work — for example, "Search the latest React interview questions, find the best resources, and give me a summary" — and it plans the task, runs a real browser, collects real pages, and summarizes them with sources. Normal questions still go through the regular chat.
+
+**Setup (one time):**
+1. Install the browser the agent uses (after `npm run install:all`):
+   `npx --prefix backend playwright install chromium`
+2. (Supabase only, for task history) Run `backend/supabase/migrations/002_create_agent_tasks.sql` in the Supabase Dashboard → SQL Editor. Without it, tasks still work — history is kept in memory only.
+3. Restart the backend. No new API keys are needed: search uses Bing (RSS + browser fallback), the browser is local Playwright/Chromium, and summaries use the same Groq key as chat.
+
+**How it works:**
+- **Routing:** a message that asks for web work (search, open a site, research, prepare a message) starts an agent task; everything else stays on the normal chat path. The backend planner (Groq, with a rule-based fallback when Groq is down) is the authority — if it decides the message is really a plain question, the agent just answers it.
+- **Tools (all read-only):** `web_search` (Bing RSS, browser fallback), `browser_open`, `browser_search` (search + collect page text), `browser_extract`, `summarize_results`, `prepare_message` (draft only — never sends). The planner can only pick tools from this registry.
+- **Tasks:** each task has an id and a status (`pending`, `planning`, `awaiting_approval`, `running`, `completed`, `failed`, `cancelled`). Tasks run one at a time on the backend; the frontend polls for progress. The Agent panel shows the plan, live progress, and results with source links. Settings → Agent tasks lists recent runs.
+- **Approval:** read-only tasks run on their own. Anything consequential (send a message/email, publish, apply, buy, delete, change a setting) pauses the task at `awaiting_approval` with an approval card (exact action + Approve / Reject). Nothing runs until you approve; rejecting cancels it. Stage 4 has no tool that performs those actions, so an approved task finishes with an honest note that the action is not connected yet, plus whatever was prepared (e.g. the draft).
+- **Safety:** URLs are validated before opening (http/https only, no private/loopback/link-local addresses, no embedded credentials, hostnames resolved and checked — SSRF protection). Page content is untrusted data: it is summarized, never executed, and instructions found inside a page are ignored. No secrets reach the frontend. Task creation is rate-limited (10/minute, max 5 active).
+- **Failure honesty:** a task is only marked completed when it actually succeeds. A failed step, a blocked URL, or a page behind a bot check is reported as a failure (or recorded per-source), never as a success.
+
+**Tests:** `node --test tests/agent.test.js` (unit: URL safety, planner, tool registry, task lifecycle, approval gates) and `node tests/agent-live-test.js` (live: real browser search, page opens, approval flow, history — needs the backend running).
+
+Agent API:
+- `POST /api/agent/execute` — start a task `{ instruction }` (202, returns the task)
+- `GET /api/agent/tasks` — recent task history (`?limit=`)
+- `GET /api/agent/tasks/:id` — one task (poll this for progress)
+- `POST /api/agent/tasks/:id/cancel` — cancel an active task
+- `POST /api/agent/tasks/:id/approve` — approve a task awaiting approval
+- `POST /api/agent/tasks/:id/reject` — reject a task awaiting approval
+
 ## Notes
 
 - No real API keys are committed. Only `backend/.env.example` is in the repo.

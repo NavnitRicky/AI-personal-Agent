@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Menu, Moon, Settings as SettingsIcon, Sun } from 'lucide-react';
 import ChatWindow from '../components/ChatWindow.jsx';
 import Composer from '../components/Composer.jsx';
+import AgentPanel from '../components/AgentPanel.jsx';
 import { ForgetCard, MemorySuggestionCard } from '../components/MemoryCards.jsx';
 import SettingsPanel from '../components/SettingsPanel.jsx';
 import Sidebar from '../components/Sidebar.jsx';
@@ -18,8 +19,24 @@ import {
   updateMemory,
   deleteMemory,
   checkBackendHealth,
+  executeAgentTask,
+  getAgentTask,
+  cancelAgentTask,
+  approveAgentTask,
+  rejectAgentTask,
 } from '../services/apiService.js';
 import { speakWithBrowserVoice, stopAudio } from '../services/audioService.js';
+
+// Fast-path check for agent work: instructions that ask the assistant
+// to DO something on the web (search, open a site, research, prepare a
+// message) go to the agent; everything else stays on the normal chat
+// path. The backend planner is the authority — if it decides the
+// message is really a plain question, the agent just answers it.
+const AGENT_PATTERN = /\b(search|find|look\s+up|lookup|google|browse|open|visit|check|latest|news|jobs|interview|research|summar|extract|collect|website|web\s?site|webpage|company|prepare|draft)\b/i;
+const URL_PATTERN = /https?:\/\/|www\./i;
+function looksLikeAgentTask(text) {
+  return AGENT_PATTERN.test(text) || URL_PATTERN.test(text);
+}
 
 function newConversationId() {
   return typeof crypto !== 'undefined' && crypto.randomUUID
@@ -79,6 +96,14 @@ export default function Home() {
   // matching a "forget my ..." request (awaiting Remove / Keep).
   const [memorySuggestion, setMemorySuggestion] = useState(null);
   const [forgetCandidates, setForgetCandidates] = useState([]);
+  // Stage 4 agent: the active task shown in the AgentPanel. The task
+  // runs on the backend; this page polls its status until it finishes.
+  const [agentTask, setAgentTask] = useState(null);
+  const agentPollRef = useRef(null);
+  // Latest values for the agent poll callback (it runs later, outside
+  // the render that started the task).
+  const latestRef = useRef({});
+  latestRef.current = { messages, currentId, replyMode, voiceRate, voicePitch, voiceName, autoSave };
   const { theme, setTheme } = useTheme();
 
   // Guards against double-sends: the same voice message or text must
@@ -230,6 +255,123 @@ export default function Home() {
     setForgetCandidates((list) => list.filter((c) => c.id !== id));
   };
 
+  // --- Stage 4 agent ---
+  const stopAgentPolling = () => {
+    if (agentPollRef.current) {
+      clearInterval(agentPollRef.current);
+      agentPollRef.current = null;
+    }
+  };
+
+  // Stop polling when the page goes away.
+  useEffect(() => stopAgentPolling, []);
+
+  // Deliver a finished agent task into the chat: the summary becomes
+  // an assistant message (saved and, in voice mode, spoken), exactly
+  // like a normal reply.
+  const finishAgentTask = async (task) => {
+    const latest = latestRef.current;
+    const mode = latest.replyMode;
+    let text;
+    if (task.status === 'completed' && task.summary) {
+      text = task.summary;
+    } else if (task.status === 'failed') {
+      text = `I couldn't finish that task: ${task.errorMessage || 'something went wrong.'}`;
+    } else if (task.status === 'cancelled') {
+      return; // user cancelled — nothing to say
+    } else {
+      return;
+    }
+    const fullMessages = [...latest.messages, { role: 'assistant', content: text, createdAt: nowIso() }];
+    setMessages(fullMessages);
+    if (latest.autoSave) {
+      try {
+        const saved = await saveConversation({
+          id: latest.currentId,
+          title: chatTitle(fullMessages),
+          messages: stripForApi(fullMessages),
+        });
+        setConversations((list) => {
+          const rest = list.filter((c) => c.id !== latest.currentId);
+          return [{ ...saved, preview: text.slice(0, 80) }, ...rest];
+        });
+      } catch {
+        /* chat still works even if saving fails */
+      }
+    }
+    await speakReply(text, mode);
+    setStatus('idle');
+  };
+
+  const pollAgentTask = (taskId) => {
+    stopAgentPolling();
+    agentPollRef.current = setInterval(async () => {
+      try {
+        const task = await getAgentTask(taskId);
+        setAgentTask(task);
+        if (['completed', 'failed', 'cancelled'].includes(task.status)) {
+          stopAgentPolling();
+          await finishAgentTask(task);
+        }
+      } catch {
+        // One failed poll is not a failed task — keep polling; the
+        // next tick retries. If the backend is gone, the banner
+        // already says so.
+      }
+    }, 2000);
+  };
+
+  // Start an agent task for an instruction. The user message is added
+  // to the chat immediately; the task runs in the background and its
+  // result arrives as an assistant message when it finishes.
+  const sendAgentMessage = async (text) => {
+    const history = [...messages, { role: 'user', content: text, createdAt: nowIso() }];
+    setMessages(history);
+    setStatus('thinking');
+    try {
+      const task = await executeAgentTask(text);
+      setAgentTask(task);
+      pollAgentTask(task.id);
+    } catch (err) {
+      const fullMessages = [...history, { role: 'assistant', content: `I couldn't start that task: ${err.message || 'something went wrong.'}`, createdAt: nowIso() }];
+      setMessages(fullMessages);
+    } finally {
+      setStatus('idle');
+    }
+  };
+
+  const handleAgentCancel = async () => {
+    if (!agentTask) return;
+    try {
+      const task = await cancelAgentTask(agentTask.id);
+      setAgentTask(task);
+    } catch (err) {
+      alert(err.message || 'Could not cancel that task.');
+    }
+  };
+
+  const handleAgentApprove = async () => {
+    if (!agentTask) return;
+    try {
+      const task = await approveAgentTask(agentTask.id);
+      setAgentTask(task);
+      pollAgentTask(task.id);
+    } catch (err) {
+      alert(err.message || 'Could not approve that task.');
+    }
+  };
+
+  const handleAgentReject = async () => {
+    if (!agentTask) return;
+    try {
+      const task = await rejectAgentTask(agentTask.id);
+      setAgentTask(task);
+      stopAgentPolling();
+    } catch (err) {
+      alert(err.message || 'Could not reject that task.');
+    }
+  };
+
   // Send a message — from voice (transcribed) or from typing — and get
   // the reply back. Used by both paths, so typed chats are saved and
   // answered from history exactly like voice chats.
@@ -243,6 +385,16 @@ export default function Home() {
     if (!text.trim()) return;
     if (sendingRef.current) return; // already sending this message
     sendingRef.current = true;
+    // Agent instructions (search the web, open a site, research, ...)
+    // run as background tasks instead of a normal chat reply.
+    if (looksLikeAgentTask(text)) {
+      try {
+        await sendAgentMessage(text);
+      } finally {
+        sendingRef.current = false;
+      }
+      return;
+    }
     // Capture the mode at send time, so switching it mid-reply does
     // not change how this reply comes back.
     const mode = replyMode;
@@ -524,6 +676,16 @@ export default function Home() {
             candidates={forgetCandidates}
             onRemove={removeForgetCandidate}
             onKeep={() => setForgetCandidates([])}
+          />
+        )}
+
+        {agentTask && (
+          <AgentPanel
+            task={agentTask}
+            onCancel={handleAgentCancel}
+            onApprove={handleAgentApprove}
+            onReject={handleAgentReject}
+            onClose={() => setAgentTask(null)}
           />
         )}
 

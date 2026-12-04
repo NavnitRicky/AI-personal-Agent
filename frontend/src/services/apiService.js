@@ -119,6 +119,43 @@ export async function deleteMemory(id) {
   return true;
 }
 
+// Stage 4 AI Agent — browser automation and web research. Tasks run
+// on the backend and are polled for progress; the agent never runs
+// in this frontend.
+export async function executeAgentTask(instruction) {
+  const data = await apiFetch(`${API_URL}/api/agent/execute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ instruction }),
+  });
+  return data.task;
+}
+
+export async function getAgentTask(id) {
+  const data = await apiFetch(`${API_URL}/api/agent/tasks/${id}`);
+  return data.task;
+}
+
+export async function listAgentTasks(limit = 20) {
+  const data = await apiFetch(`${API_URL}/api/agent/tasks?limit=${limit}`);
+  return data.tasks;
+}
+
+export async function cancelAgentTask(id) {
+  const data = await apiFetch(`${API_URL}/api/agent/tasks/${id}/cancel`, { method: 'POST' });
+  return data.task;
+}
+
+export async function approveAgentTask(id) {
+  const data = await apiFetch(`${API_URL}/api/agent/tasks/${id}/approve`, { method: 'POST' });
+  return data.task;
+}
+
+export async function rejectAgentTask(id) {
+  const data = await apiFetch(`${API_URL}/api/agent/tasks/${id}/reject`, { method: 'POST' });
+  return data.task;
+}
+
 // Speak is handled in the browser now (audioService.speakWithBrowserVoice,
 // window.speechSynthesis) — free, no TTS API call. The backend
 // POST /api/voice/speak endpoint is kept for later use, but the UI does

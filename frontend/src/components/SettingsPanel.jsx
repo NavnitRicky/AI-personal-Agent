@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Bot,
   Brain,
   MessageSquareText,
   Mic,
@@ -11,6 +12,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import AgentTaskHistory from './AgentTaskHistory.jsx';
 import MemoryManager from './MemoryManager.jsx';
 
 // Settings — every control here does something real. Nothing is a
@@ -245,6 +247,15 @@ export default function SettingsPanel({
                   Only approved memories are used in replies. Nothing is saved without your approval.
                 </p>
                 <MemoryManager />
+              </Section>
+
+              <Section icon={Bot} title="Agent tasks">
+                <p className="text-xs leading-relaxed text-text-3">
+                  Web research and browser tasks the agent ran for you. Read-only tasks (searching,
+                  opening public pages) run on their own; anything that sends, publishes, buys or
+                  deletes always waits for your approval first.
+                </p>
+                <AgentTaskHistory refreshKey={open} />
               </Section>
 
               <Section icon={Shield} title="Privacy & security">
