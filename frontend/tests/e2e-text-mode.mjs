@@ -187,8 +187,14 @@ function agentPanel(page) {
     //    no approval card (there is nothing to approve — the send
     //    cannot run), no message sent, and the panel says why.
     await sendChat(page, 'Send Raushan a WhatsApp message saying Hi');
+    // Wait for the panel itself to show the failure — the failure
+    // text also reaches the chat, so waiting on body text alone can
+    // read the panel before it re-renders (flaky).
     await page.waitForFunction(
-      () => document.body.innerText.includes('WhatsApp is not connected'),
+      () =>
+        [...document.querySelectorAll('div.rounded-2xl.border')].some(
+          (el) => el.innerText.includes('Agent task') && el.innerText.includes('Failed')
+        ),
       null,
       { timeout: 120000 }
     );
@@ -198,6 +204,35 @@ function agentPanel(page) {
       'whatsapp disconnected: no approval card appears for a send that cannot run',
       !failedPanelText.includes('Approval needed'),
       failedPanelText.slice(0, 200)
+    );
+
+    // 7. Routing regression: "Tell Rahul I will call him tomorrow"
+    //    (a brief example) must reach the agent, not plain chat.
+    //    Before the fix the frontend fast-path had no "tell"/"text"
+    //    verb, so it went to normal chat and the chat brain answered
+    //    with a copy-paste fallback instead of sending. It must now
+    //    fail fast the same way as scenario 6 (WhatsApp disconnected).
+    await sendChat(page, 'Tell Rahul I will call him tomorrow');
+    // Same panel-based wait as scenario 6 (see the note there).
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('div.rounded-2xl.border')].some(
+          (el) => el.innerText.includes('Agent task') && el.innerText.includes('Failed')
+        ),
+      null,
+      { timeout: 120000 }
+    );
+    const tellPanelText = (await panel.textContent()) || '';
+    const pageBodyText = (await page.textContent('body')) || '';
+    check(
+      'tell routing: reaches the agent and fails fast while disconnected',
+      tellPanelText.includes('Failed') && tellPanelText.includes('WhatsApp is not connected'),
+      tellPanelText.slice(0, 300)
+    );
+    check(
+      'tell routing: no copy-paste chat reply, no approval card for a send that cannot run',
+      !tellPanelText.includes('Approval needed') && !pageBodyText.includes('not hooked up'),
+      tellPanelText.slice(0, 200)
     );
 
     // Console errors: two are known and environmental in this VM,

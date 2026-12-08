@@ -43,7 +43,7 @@ import { stripMarkdownForSpeech } from '../utils/stripMarkdownForSpeech.js';
 // Over-routing is harmless (the planner answers plain questions
 // itself); under-routing hides the agent.
 const AGENT_PATTERN =
-  /\b(search|find|look\s+up|lookup|google|browse|open|visit|check|latest|news|jobs|interview|research|summar|extract|collect|website|web\s?site|webpage|company|prepare|draft|send|message|whatsapp|email|post|publish|share|tweet|buy|purchase|pay|book|order|delete|remove|unsubscribe|cancel|apply|submit)\b/i;
+  /\b(search|find|look\s+up|lookup|google|browse|open|visit|check|latest|news|jobs|interview|research|summar|extract|collect|website|web\s?site|webpage|company|prepare|draft|send|message|tell|text|whatsapp|email|post|publish|share|tweet|buy|purchase|pay|book|order|delete|remove|unsubscribe|cancel|apply|submit)\b/i;
 const URL_PATTERN = /https?:\/\/|www\./i;
 function looksLikeAgentTask(text) {
   return AGENT_PATTERN.test(text) || URL_PATTERN.test(text);
