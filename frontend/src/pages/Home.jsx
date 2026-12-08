@@ -26,13 +26,23 @@ import {
   rejectAgentTask,
 } from '../services/apiService.js';
 import { speakWithBrowserVoice, stopAudio } from '../services/audioService.js';
+import { stripMarkdownForSpeech } from '../utils/stripMarkdownForSpeech.js';
 
 // Fast-path check for agent work: instructions that ask the assistant
 // to DO something on the web (search, open a site, research, prepare a
 // message) go to the agent; everything else stays on the normal chat
 // path. The backend planner is the authority — if it decides the
 // message is really a plain question, the agent just answers it.
-const AGENT_PATTERN = /\b(search|find|look\s+up|lookup|google|browse|open|visit|check|latest|news|jobs|interview|research|summar|extract|collect|website|web\s?site|webpage|company|prepare|draft)\b/i;
+//
+// The list is deliberately wide: it also includes the consequential
+// action words the backend's sensitivity classifier uses (send, email,
+// buy, delete, ...). Without them, an instruction like "Send an email
+// to the team" never reached the agent at all — it went to normal chat
+// and failed — so the approval flow was unreachable from the UI.
+// Over-routing is harmless (the planner answers plain questions
+// itself); under-routing hides the agent.
+const AGENT_PATTERN =
+  /\b(search|find|look\s+up|lookup|google|browse|open|visit|check|latest|news|jobs|interview|research|summar|extract|collect|website|web\s?site|webpage|company|prepare|draft|send|message|whatsapp|email|post|publish|share|tweet|buy|purchase|pay|book|order|delete|remove|unsubscribe|cancel|apply|submit)\b/i;
 const URL_PATTERN = /https?:\/\/|www\./i;
 function looksLikeAgentTask(text) {
   return AGENT_PATTERN.test(text) || URL_PATTERN.test(text);
@@ -42,19 +52,6 @@ function newConversationId() {
   return typeof crypto !== 'undefined' && crypto.randomUUID
     ? crypto.randomUUID()
     : `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-// Strip Markdown formatting before speaking, so the voice reads
-// words, not symbols ("hash hash Sources", "bracket title close
-// bracket"). Links become their title text; headings, emphasis and
-// table pipes are dropped.
-function stripMarkdownForSpeech(text) {
-  return (text || '')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[*_~`#>|]/g, '')
-    .replace(/\n+/g, '. ')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function chatTitle(messages) {

@@ -1,17 +1,20 @@
 import { motion } from 'framer-motion';
 import {
+  Brain,
   Briefcase,
-  CalendarDays,
-  Mail,
   Map,
+  Search,
   Sparkles,
   Sun,
 } from 'lucide-react';
 
+// Only prompts the app can actually do. There is no email tool and
+// no calendar tool, so the old "Summarize my emails" / "Schedule a
+// meeting" prompts promised the impossible and were removed.
 const PROMPTS = [
   { icon: Sun, label: 'Organize my day', text: 'Organize my day for me.' },
-  { icon: Mail, label: 'Summarize my emails', text: 'Summarize my emails for me.' },
-  { icon: CalendarDays, label: 'Schedule a meeting', text: 'Schedule a meeting for me.' },
+  { icon: Search, label: 'Research the web', text: 'Search the latest React interview questions and give me a summary.' },
+  { icon: Brain, label: 'What do you remember?', text: 'What do you remember about me?' },
   { icon: Map, label: 'Plan my next trip', text: 'Plan my next trip for me.' },
   { icon: Briefcase, label: 'Help me with my work', text: 'Help me with my work.' },
 ];

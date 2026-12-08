@@ -22,6 +22,53 @@ test('urlSafety blocks private and local addresses', () => {
   assert.equal(isBlockedIp('93.184.216.34'), false);
 });
 
+test('urlSafety blocks IPv4-mapped IPv6 addresses', () => {
+  // Dotted-quad form.
+  assert.equal(isBlockedIp('::ffff:192.168.0.1'), true);
+  assert.equal(isBlockedIp('::ffff:127.0.0.1'), true);
+  assert.equal(isBlockedIp('::ffff:10.0.0.5'), true);
+  assert.equal(isBlockedIp('::ffff:169.254.169.254'), true); // cloud metadata
+  assert.equal(isBlockedIp('::ffff:8.8.8.8'), false);
+  // Hex form (same addresses, different spelling).
+  assert.equal(isBlockedIp('::ffff:c0a8:101'), true); // 192.168.1.1
+  assert.equal(isBlockedIp('::ffff:7f00:1'), true); // 127.0.0.1
+  assert.equal(isBlockedIp('::ffff:808:808'), false); // 8.8.8.8
+  // IPv4-compatible form.
+  assert.equal(isBlockedIp('::192.168.0.1'), true);
+  assert.equal(isBlockedIp('::8.8.8.8'), false);
+});
+
+test('urlSafety rejects mapped-address URL literals', async () => {
+  await assert.rejects(() => validateUrl('http://[::ffff:192.168.0.1]/admin'), /not public/);
+  await assert.rejects(() => validateUrl('http://[::ffff:7f00:1]/'), /not public/);
+  const url = await validateUrl('http://[::ffff:808:808]/');
+  assert.ok(url.includes('::ffff:808:808'));
+});
+
+test('embeddedIPv4 extracts the IPv4 from mapped forms', () => {
+  const { embeddedIPv4 } = require('../src/services/urlSafety');
+  assert.equal(embeddedIPv4('::ffff:192.168.0.1'), '192.168.0.1');
+  assert.equal(embeddedIPv4('::ffff:c0a8:101'), '192.168.1.1');
+  assert.equal(embeddedIPv4('0:0:0:0:0:ffff:c0a8:101'), '192.168.1.1');
+  assert.equal(embeddedIPv4('::8.8.8.8'), '8.8.8.8');
+  assert.equal(embeddedIPv4('2001:db8::1'), null);
+  assert.equal(embeddedIPv4('::1'), null);
+});
+
+test('browser launch args: sandbox stays on except as root on Linux', () => {
+  const { getLaunchArgs } = require('../src/services/browserService');
+  const args = getLaunchArgs();
+  assert.ok(Array.isArray(args));
+  // This VM runs as root on Linux, so --no-sandbox is still needed
+  // here. On the user's Mac (darwin, non-root) the result is [] and
+  // the sandbox stays on.
+  if (process.platform === 'linux' && typeof process.getuid === 'function' && process.getuid() === 0) {
+    assert.deepEqual(args, ['--no-sandbox']);
+  } else {
+    assert.deepEqual(args, []);
+  }
+});
+
 test('urlSafety rejects non-http(s) schemes and embedded credentials', async () => {
   await assert.rejects(() => validateUrl('file:///etc/passwd'), /Only http and https/);
   await assert.rejects(() => validateUrl('javascript:alert(1)'), /Only http and https/);

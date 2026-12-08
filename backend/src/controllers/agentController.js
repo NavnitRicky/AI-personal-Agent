@@ -21,6 +21,16 @@ const MAX_INSTRUCTION_CHARS = 2000;
 // minute, and at most 5 tasks active (pending/planning/running/
 // awaiting_approval) at once. The browser is a shared, heavy
 // resource — this keeps one user from queueing up dozens of searches.
+//
+// Reviewed 2026-12-08: these limits are deliberately NOT tightened.
+// This is a single-user app on one machine (and the backend now binds
+// to loopback only), so 10/min + 5 active is ample headroom for
+// legitimate use — a user re-running a research task a few times
+// never hits them — while still bounding a runaway loop or a stuck
+// UI that retries. The timestamps array is pruned on every call, so
+// it cannot grow without bound. Other endpoints (chat, memory) have
+// no rate limit: the loopback bind is the protection there, and the
+// Groq provider's own free-tier limits apply upstream.
 const EXECUTE_WINDOW_MS = 60000;
 const EXECUTE_MAX_PER_WINDOW = 10;
 const MAX_ACTIVE_TASKS = 5;

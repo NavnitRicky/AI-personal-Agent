@@ -7,6 +7,7 @@
 import { AlertTriangle, Check, ChevronDown, ChevronUp, Loader2, ShieldAlert, X } from 'lucide-react';
 import { useState } from 'react';
 import MarkdownText from './MarkdownText';
+import { getApprovalDetails } from './approvalDetails';
 
 const STATUS_LABEL = {
   pending: 'Queued',
@@ -57,6 +58,11 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
   const awaiting = task.status === 'awaiting_approval';
   const done = task.status === 'completed';
   const failed = task.status === 'failed';
+  // What the user is being asked to approve: the prepared draft, its
+  // recipient, and what went wrong if no draft could be prepared.
+  // The draft lives in toolResults.prepare_message — the panel used
+  // to read only task.summary, which is empty while a task waits.
+  const approval = awaiting ? getApprovalDetails(task) : null;
   const progress =
     task.totalSteps > 0 ? Math.round(((task.stepIndex || 0) + (done ? 1 : 0)) / task.totalSteps * 100) : active ? 10 : 100;
   const steps = Array.isArray(task.steps) ? task.steps : [];
@@ -139,7 +145,7 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
         </div>
       )}
 
-      {/* Approval card */}
+      {/* Approval card — shows the full draft before any decision */}
       {awaiting && (
         <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-3">
           <p className="flex items-center gap-2 text-sm font-semibold text-amber-300">
@@ -148,6 +154,28 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
           <p className="mt-1 text-sm leading-relaxed text-text">
             {task.approvalDescription || 'This task wants to do something that needs your permission.'}
           </p>
+          {approval && approval.recipient && (
+            <p className="mt-2 text-sm text-text-2">
+              <span className="font-medium text-text">To:</span> {approval.recipient}
+            </p>
+          )}
+          {approval && approval.purpose && approval.purpose !== task.instruction && (
+            <p className="mt-1 text-sm text-text-2">
+              <span className="font-medium text-text">About:</span> {approval.purpose}
+            </p>
+          )}
+          {approval && approval.draft ? (
+            <div className="mt-3 rounded-xl border border-border bg-panel px-3 py-2">
+              <p className="text-xs font-semibold text-text-2">Draft message</p>
+              <div className="mt-1 text-sm leading-relaxed break-words whitespace-pre-wrap text-text">
+                <MarkdownText text={approval.draft} />
+              </div>
+            </div>
+          ) : approval && approval.error ? (
+            <p className="mt-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-400">{approval.error}</p>
+          ) : (
+            <p className="mt-2 text-sm text-text-2">No draft was prepared. Nothing has been sent or changed.</p>
+          )}
           {task.summary && (
             <div className="mt-2 text-sm leading-relaxed text-text-2">
               <MarkdownText text={task.summary} />

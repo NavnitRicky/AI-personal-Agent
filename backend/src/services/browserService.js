@@ -54,7 +54,7 @@ async function getBrowser() {
     browserPromise = null;
   }
   browserPromise = chromium
-    .launch({ args: ['--no-sandbox'] })
+    .launch({ args: getLaunchArgs() })
     .then((browser) => {
       browser.on('disconnected', () => {
         console.warn('Agent browser disconnected — next task will relaunch it.');
@@ -329,4 +329,14 @@ async function closeBrowser() {
   browserPromise = null;
 }
 
-module.exports = { openPage, searchWeb, searchAndCollect, closeBrowser, getProxyConfig, rankResults };
+module.exports = { openPage, searchWeb, searchAndCollect, closeBrowser, getProxyConfig, rankResults, getLaunchArgs };
+
+// Chromium's sandbox only needs --no-sandbox when the process runs
+// as root (containers/CI), where the sandbox cannot start at all.
+// On a normal user account — including the user's Mac — the sandbox
+// stays on. Previously the flag was always passed, which weakened
+// the browser sandbox for every agent task for no reason.
+function getLaunchArgs() {
+  const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+  return process.platform === 'linux' && isRoot ? ['--no-sandbox'] : [];
+}

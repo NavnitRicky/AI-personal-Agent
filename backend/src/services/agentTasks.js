@@ -57,7 +57,18 @@ async function persist(task) {
       status: task.status,
       current_step: task.currentStep || null,
       tool_name: task.currentTool || null,
-      tool_results: task.toolResults || null,
+      // The readable result lives here too, not only on the live
+      // task object: summary/sources used to be separate fields that
+      // were never written to the row, so a backend restart lost
+      // them even though the history row survived (audit issue 4).
+      // loadFromSupabase already reads them back from here. Rows
+      // written the old way simply have no summary/sources keys and
+      // still load fine (summary null, sources []).
+      tool_results: {
+        ...(task.toolResults || {}),
+        ...(task.summary ? { summary: task.summary } : {}),
+        ...(task.sources && task.sources.length ? { sources: task.sources } : {}),
+      },
       approval_required: Boolean(task.approvalRequired),
       approved_at: task.approvedAt || null,
       error_message: task.errorMessage || null,

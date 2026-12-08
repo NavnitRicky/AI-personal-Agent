@@ -1,0 +1,217 @@
+// Text-mode end-to-end test — run with:
+//   node frontend/tests/e2e-text-mode.mjs
+// from the project root. Spawns the backend (port 5001) and a vite
+// preview of the production frontend build (port 4173), drives the
+// real UI in headless Chromium, then kills both servers. Exits
+// non-zero when any check fails.
+//
+// Environment here (this VM): no Groq key, no Supabase. Chat replies
+// therefore fail honestly with the "GROQ_API_KEY is not set" message
+// and the agent runs on its rule planner + structured fallback —
+// both are the correct behaviours for a keyless environment. With a
+// Groq key on the Mac, the same script exercises the AI planner and
+// AI summaries instead.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const API = 'http://localhost:5001';
+const UI = 'http://localhost:4173';
+const SHOTS = path.join(ROOT, '..', '.scratch', 'mpa-e2e-shots');
+
+const results = [];
+function check(name, ok, detail = '') {
+  results.push({ name, ok });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function waitForHttp(url, timeoutMs = 30000) {
+  const start = Date.now();
+  for (;;) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return;
+    } catch {
+      /* not up yet */
+    }
+    if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${url}`);
+    await sleep(1000);
+  }
+}
+
+function startServer(name, cmd, args, cwd) {
+  const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.on('data', () => {});
+  child.stderr.on('data', () => {});
+  child.on('error', (err) => console.error(`${name} failed to start:`, err.message));
+  return child;
+}
+
+async function sendChat(page, text) {
+  await page.getByLabel('Type a message').fill(text);
+  await page.getByLabel('Send message').click();
+}
+
+// The AgentPanel root: the rounded card that holds plan, progress,
+// approval card and results.
+function agentPanel(page) {
+  return page.locator('div.rounded-2xl.border', { hasText: 'Agent task' }).first();
+}
+
+(async () => {
+  if (!fs.existsSync(path.join(ROOT, 'frontend', 'dist', 'index.html'))) {
+    console.error('FAIL: frontend/dist is missing — run "npm --prefix frontend run build" first.');
+    process.exit(1);
+  }
+  // Fail fast if a previous run left servers behind: testing against
+  // a stale backend/preview would silently prove nothing.
+  for (const [name, url] of [['backend', `${API}/api/health`], ['preview', UI]]) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        console.error(`FAIL: ${name} is already listening on ${url} — kill the leftover process and re-run.`);
+        process.exit(1);
+      }
+    } catch {
+      /* free — good */
+    }
+  }
+  fs.mkdirSync(SHOTS, { recursive: true });
+
+  const backend = startServer('backend', 'node', ['backend/src/server.js'], ROOT);
+  const preview = startServer('preview', 'npm', ['--prefix', 'frontend', 'run', 'preview', '--', '--port', '4173', '--strictPort'], ROOT);
+  let browser;
+  try {
+    await waitForHttp(`${API}/api/health`);
+    await waitForHttp(UI);
+    browser = await chromium.launch();
+    const page = await browser.newPage();
+    const consoleErrors = [];
+    const pageErrors = [];
+    const dialogs = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(String(err)));
+    // The app reports chat failures with a native alert() dialog.
+    // Record and accept them instead of letting them block the run.
+    page.on('dialog', async (dialog) => {
+      dialogs.push(dialog.message());
+      await dialog.accept();
+    });
+    // Text replies (no spoken replies in headless Chromium).
+    await page.addInitScript(() => {
+      localStorage.setItem('mypersonalai-reply-mode', JSON.stringify('text'));
+    });
+    await page.goto(UI, { waitUntil: 'domcontentloaded' });
+    await page.getByLabel('Type a message').waitFor({ timeout: 15000 });
+    check('app loads with composer', true);
+
+    // 1. Typed chat round-trips (no Groq key here: the app reports
+    //    the missing key with an alert dialog, which is the honest
+    //    failure for a keyless environment).
+    await sendChat(page, 'Hello, who are you?');
+    // Wait in Node (the dialog text lives in this process, not the page).
+    let chatAnswered = false;
+    for (let i = 0; i < 30; i++) {
+      if (dialogs.some((m) => m.includes('GROQ_API_KEY is not set'))) { chatAnswered = true; break; }
+      if ((await page.textContent('body')).includes('helpful personal')) { chatAnswered = true; break; }
+      await sleep(2000);
+    }
+    const chatText = await page.textContent('body');
+    check('typed chat: user message shown', chatText.includes('Hello, who are you?'));
+    check(
+      'typed chat: assistant answers honestly without a key',
+      chatAnswered,
+      dialogs.slice(0, 1).join(' | ')
+    );
+
+    // 2. Test 6: React interview-questions research, end to end.
+    await sendChat(page, 'Search the latest React interview questions, find the best resources, and give me a summary.');
+    await page.waitForFunction(
+      () => document.body.innerText.includes('Sources') && document.body.innerText.includes('Completed'),
+      null,
+      { timeout: 420000 }
+    );
+    const links = await page.locator('a[href^="http"]').count();
+    const bodyText = await page.textContent('body');
+    check('test 6: task completes with a Sources section', bodyText.includes('Sources'));
+    check('test 6: result renders real links', links >= 3, `${links} http links on the page`);
+    check('test 6: no raw table pipes in the rendered result', !bodyText.includes('| ---') && !bodyText.includes('|---'));
+    await page.screenshot({ path: path.join(SHOTS, 'test6-completed.png') });
+
+    // 3. Approval card: the draft, recipient and details must be
+    //    visible BEFORE any decision. Without a Groq key the draft
+    //    cannot be written, so the card must show the failure
+    //    honestly instead of an empty approval.
+    await sendChat(page, 'Prepare a message for Raushan and send it to him on WhatsApp');
+    await page.waitForFunction(() => document.body.innerText.includes('Approval needed'), null, { timeout: 180000 });
+    const panel = agentPanel(page);
+    const panelText = (await panel.textContent()) || '';
+    check('approval card: shows the recipient', panelText.includes('Raushan'), panelText.slice(0, 200));
+    check(
+      'approval card: shows the draft or the honest draft failure',
+      panelText.includes('Draft message') || panelText.includes('Could not draft'),
+      panelText.slice(0, 300)
+    );
+    await page.screenshot({ path: path.join(SHOTS, 'approval-card.png') });
+
+    // 4. Reject cancels the task and performs nothing.
+    await page.getByRole('button', { name: 'Reject' }).click();
+    await page.waitForFunction(() => document.body.innerText.includes('Cancelled'), null, { timeout: 30000 });
+    check('reject: task ends as cancelled', (await panel.textContent()).includes('Cancelled'));
+
+    // 5. Approve completes honestly (nothing is actually sent).
+    await sendChat(page, 'Send an email to the team saying the meeting moved to 3 PM');
+    await page.waitForFunction(() => document.body.innerText.includes('Approval needed'), null, { timeout: 180000 });
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await page.waitForFunction(
+      () => document.body.innerText.includes('not connected') || document.body.innerText.includes('nothing was sent'),
+      null,
+      { timeout: 60000 }
+    );
+    check('approve: task completes with an honest nothing-sent note', true);
+
+    // Console errors: two are known and environmental in this VM,
+    // not regressions — (1) Google Fonts fails to load through the
+    // VM's egress proxy (ERR_TUNNEL_CONNECTION_FAILED, pre-existing),
+    // (2) the no-key chat call returns HTTP 500 (the backend reports
+    // the missing key that way — audit issue 7, not fixed here).
+    // Anything else is a real failure.
+    const unexpectedConsoleErrors = consoleErrors.filter((m) => {
+      if (/ERR_TUNNEL_CONNECTION_FAILED/.test(m)) return false;
+      if (/status of 500/.test(m) && dialogs.some((d) => d.includes('GROQ_API_KEY is not set'))) return false;
+      return true;
+    });
+    check(
+      'no unexpected console errors during the run',
+      unexpectedConsoleErrors.length === 0,
+      `filtered ${consoleErrors.length - unexpectedConsoleErrors.length} known-environmental; unexpected: ${unexpectedConsoleErrors.slice(0, 2).join(' | ')}`
+    );
+    check('no page errors during the run', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
+  } catch (err) {
+    console.error('E2E ERROR:', err.message);
+    results.push({ name: 'e2e script completed without crashing', ok: false });
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+    backend.kill('SIGTERM');
+    preview.kill('SIGTERM');
+  }
+
+  const failed = results.filter((r) => !r.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} e2e checks passed.`);
+  if (failed.length) {
+    console.log('Failed:', failed.map((f) => f.name).join('; '));
+    process.exit(1);
+  }
+})().catch((err) => {
+  console.error('E2E FATAL:', err.message);
+  process.exit(1);
+});

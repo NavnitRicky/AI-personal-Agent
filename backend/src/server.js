@@ -13,8 +13,31 @@ const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
 const PORT = process.env.PORT || 5001;
+// Local-only application: the backend binds to loopback only, so
+// nothing outside this machine can reach it at all. That bind — not
+// CORS — is the real network protection; CORS is the second layer.
+const HOST = process.env.HOST || '127.0.0.1';
 
-app.use(cors());
+// CORS allow-list. The web UI runs on the Vite dev server (5173) or
+// `vite preview` (4173); the Electron desktop shell loads the built
+// frontend from file://, and pages loaded that way send
+// `Origin: null`, so that origin is allowed too. Requests with no
+// Origin header (curl, health checks) are allowed. Anything else is
+// refused. Override with ALLOWED_ORIGINS (comma-separated) in
+// backend/.env when the frontend runs somewhere else.
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || origin === 'null' || ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+      return callback(new Error(`Origin not allowed by CORS: ${origin}`));
+    },
+  })
+);
 app.use(express.json());
 
 app.get('/', (req, res) => res.send('MyPersonalAI backend is running!'));
@@ -28,9 +51,9 @@ app.use('/api/memory', memoryRoutes);
 app.use('/api/agent', agentRoutes);
 app.use(errorHandler);
 
-app.listen(PORT, () => {
-  console.log(`Server is listening on port ${PORT}`);
-  console.log(`Health check: http://localhost:${PORT}/api/health`);
+app.listen(PORT, HOST, () => {
+  console.log(`Server is listening on http://${HOST}:${PORT} (loopback only)`);
+  console.log(`Health check: http://${HOST}:${PORT}/api/health`);
   // Restore recent agent task history from Supabase (best-effort;
   // tasks still work with in-memory history only when it is down).
   const { loadFromSupabase } = require('./services/agentTasks');

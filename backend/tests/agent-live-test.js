@@ -110,6 +110,25 @@ function check(name, ok, detail = '') {
   const done7 = await waitForTask(t7.id, 120000);
   check('blocked local URL fails honestly', done7.status === 'failed', done7.status);
 
+  // 8. Cancelling a running task stops it and reports cancelled.
+  const { task: t8 } = await post('/api/agent/execute', {
+    instruction: 'Search for the best Node.js testing libraries, open the top pages and give me a summary.',
+  });
+  await new Promise((r) => setTimeout(r, 5000)); // let it start working
+  const cancelled = await post(`/api/agent/tasks/${t8.id}/cancel`, {});
+  check('cancel returns the task as cancelled', cancelled.task.status === 'cancelled', cancelled.task.status);
+  const done8 = await waitForTask(t8.id, 180000);
+  check('cancelled task stays cancelled', done8.status === 'cancelled', done8.status);
+
+  // 9. Approve/reject on a task that is NOT awaiting approval are
+  // refused (409) instead of changing anything.
+  const approveWrong = await fetch(`${API}/api/agent/tasks/${t8.id}/approve`, { method: 'POST' });
+  check('approve on a cancelled task is refused', approveWrong.status === 409, `HTTP ${approveWrong.status}`);
+  const rejectWrong = await fetch(`${API}/api/agent/tasks/${done1.id}/reject`, { method: 'POST' });
+  check('reject on a completed task is refused', rejectWrong.status === 409, `HTTP ${rejectWrong.status}`);
+  const cancelDone = await post(`/api/agent/tasks/${done1.id}/cancel`, {});
+  check('cancel on a completed task is a no-op', cancelDone.task.status === 'completed', cancelDone.task.status);
+
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} live checks passed.`);
   if (failed.length) {

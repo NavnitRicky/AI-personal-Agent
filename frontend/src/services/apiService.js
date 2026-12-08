@@ -3,15 +3,27 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5001';
 // "Failed to fetch" is what fetch() throws when the backend is not
 // reachable at all (not running, wrong port, crashed). Turn that into
 // a message the user can act on instead of a raw browser error.
-async function apiFetch(url, options) {
+// Every request also has a timeout (default 60s) so a hung backend
+// can never hang the UI forever — chat and transcription pass longer
+// limits because the backend's own worst case there is higher.
+async function apiFetch(url, options, timeoutMs = 60000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res;
   try {
-    res = await fetch(url, options);
-  } catch {
+    res = await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    clearTimeout(timer);
+    if (err && err.name === 'AbortError') {
+      throw new Error(
+        `The backend took longer than ${Math.round(timeoutMs / 1000)}s to answer. It may be stuck — try again, or restart it.`
+      );
+    }
     throw new Error(
       `Cannot reach the backend at ${API_URL}. Start it first: in a terminal run "npm run dev:backend", wait for "Server is listening on port 5001", then try again.`
     );
   }
+  clearTimeout(timer);
   let data = {};
   try {
     data = await res.json();
@@ -34,16 +46,20 @@ export async function checkBackendHealth() {
 export async function transcribeAudio(audioBlob) {
   const form = new FormData();
   form.append('audio', audioBlob, 'audio.webm');
-  const data = await apiFetch(`${API_URL}/api/voice/transcribe`, { method: 'POST', body: form });
+  // Whisper uploads get 150s: the backend allows 120s for the upload
+  // itself, plus margin for the round trip.
+  const data = await apiFetch(`${API_URL}/api/voice/transcribe`, { method: 'POST', body: form }, 150000);
   return data.text;
 }
 
 export async function sendChatMessage(message, history = [], conversationId = null) {
+  // Chat gets 90s: the backend's chat call is 30s + 1 retry at most,
+  // plus memory extraction afterwards.
   const data = await apiFetch(`${API_URL}/api/voice/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message, history, conversationId }),
-  });
+  }, 90000);
   // Full response: { reply, memorySuggestion, forgetCandidates }.
   // memorySuggestion is a pending memory the assistant noticed and
   // wants approval for; forgetCandidates are saved memories matching

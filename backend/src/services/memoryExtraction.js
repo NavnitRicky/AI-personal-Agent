@@ -9,7 +9,8 @@
 // - No sensitive data (passwords, keys, OTPs, secrets) — ever.
 // - No temporary information ("remind me in 10 minutes" is not a memory).
 // - At most one candidate per exchange, or none.
-const { GROQ_API_KEY, GROQ_API_URL, requireApiKey } = require('../config/groq');
+const { GROQ_API_KEY, requireApiKey } = require('../config/groq');
+const { groqChat } = require('./groqClient');
 const { isSensitive } = require('./memoryService');
 
 const CATEGORIES = ['personal', 'preference', 'routine', 'instruction', 'context'];
@@ -74,21 +75,19 @@ async function extractCandidate(userMessage, assistantReply, existingMemories = 
   ].join('\n\n');
 
   try {
-    const res = await fetch(`${GROQ_API_URL}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${GROQ_API_KEY}` },
-      body: JSON.stringify({
-        model: 'openai/gpt-oss-120b',
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        max_tokens: 300,
-        temperature: 0,
-      }),
+    // 30s timeout + 1 transient-only retry (groqClient.js). Any
+    // failure still returns null — chat must never break because of
+    // extraction.
+    const data = await groqChat({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      maxTokens: 300,
+      extra: { temperature: 0 },
+      timeoutMs: 30000,
+      retries: 1,
     });
-    if (!res.ok) return null;
-    const data = await res.json();
     const content = data.choices?.[0]?.message?.content?.trim() || '';
     const parsed = parseCandidateJson(content);
     if (!parsed || !parsed.found) return null;

@@ -16,7 +16,8 @@
 //   buy, delete, change settings...) are flagged needsApproval: the
 //   executor may prepare (draft) but must stop for approval before
 //   any such step, and Stage 4 has no tool that performs them.
-const { GROQ_API_KEY, GROQ_API_URL } = require('../config/groq');
+const { GROQ_API_KEY } = require('../config/groq');
+const { groqChat } = require('./groqClient');
 const { getTool } = require('./agentTools');
 
 const MAX_STEPS = 6;
@@ -144,21 +145,19 @@ async function planTask(instruction, memories = []) {
     const memoryText = memories.length
       ? `Relevant saved memories:\n${memories.map((m) => `- ${m.memory_key}: ${m.memory_value}`).join('\n')}\n`
       : '';
-    const res = await fetch(`${GROQ_API_URL}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${GROQ_API_KEY}` },
-      body: JSON.stringify({
-        model: 'openai/gpt-oss-120b',
-        messages: [
-          { role: 'system', content: PLANNER_SYSTEM },
-          { role: 'user', content: `${memoryText}Instruction: ${instruction}` },
-        ],
-        max_tokens: 600,
-        response_format: { type: 'json_object' },
-      }),
+    // 45s timeout + 1 transient-only retry (groqClient.js). The
+    // executor also wraps this call in withTimeout (120s), so a hung
+    // planner can never stall the serial queue indefinitely.
+    const data = await groqChat({
+      messages: [
+        { role: 'system', content: PLANNER_SYSTEM },
+        { role: 'user', content: `${memoryText}Instruction: ${instruction}` },
+      ],
+      maxTokens: 600,
+      responseFormat: { type: 'json_object' },
+      timeoutMs: 45000,
+      retries: 1,
     });
-    if (!res.ok) throw new Error(`AI request failed: ${res.status}`);
-    const data = await res.json();
     const raw = data.choices?.[0]?.message?.content || '';
     const parsed = JSON.parse(raw);
     const valid = validatePlan(parsed);

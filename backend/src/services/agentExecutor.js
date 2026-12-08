@@ -25,6 +25,7 @@ const { rankMemories } = require('./memoryRetrieval');
 const tasks = require('./agentTasks');
 
 const STEP_TIMEOUT_MS = 120000;
+const PLAN_TIMEOUT_MS = 120000;
 
 function withTimeout(promise, ms, label) {
   let timer;
@@ -71,7 +72,13 @@ async function executeTask(taskId) {
     const memories = await relevantMemories(task.instruction);
     let plan;
     try {
-      plan = await planTask(task.instruction, memories);
+      // Planning itself is time-boxed: planTask has its own 45s
+      // timeout + 1 retry (worst case ~91s), and this outer 120s
+      // bound is the backstop so a hung planner can never stall the
+      // serial queue indefinitely. planTask falls back to its rule
+      // planner on ordinary Groq failures; only a hard timeout here
+      // fails the task.
+      plan = await withTimeout(planTask(task.instruction, memories), PLAN_TIMEOUT_MS, 'Planning');
     } catch (err) {
       tasks.updateTask(taskId, { status: 'failed', errorMessage: `Could not plan the task: ${err.message}` });
       return tasks.getTask(taskId);

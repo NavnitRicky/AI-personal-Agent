@@ -7,6 +7,16 @@
 // endpoints, and hostnames that resolve to a blocked address. Webpage
 // content is untrusted data — this module only decides whether a URL
 // may be opened, never what the page means.
+//
+// Known residual risk (not fully solvable here): the hostname is
+// DNS-checked at validation time, but the browser re-resolves it at
+// navigation time. A malicious DNS server could answer "public" to
+// the check and "private" to the browser (DNS rebinding / TOCTOU).
+// This is mitigated by validating immediately before use and by the
+// browser running as a separate process, but it cannot be eliminated
+// without resolving inside the browser itself. The agent only opens
+// URLs the user asked for or that came from a search the user asked
+// for, which bounds the exposure to hosts the user already chose.
 const dns = require('dns').promises;
 const net = require('net');
 
@@ -44,7 +54,30 @@ function isBlockedIPv6(ip) {
   if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // fc00::/7 unique-local
   if (lower.startsWith('2001:db8')) return true; // documentation
   if (lower.startsWith('ff')) return true; // multicast
+  // IPv4-mapped IPv6 (::ffff:192.168.0.1 or ::ffff:c0a8:1): the
+  // embedded IPv4 decides. Without this, a hostname resolving to a
+  // mapped private address would look "public".
+  const embedded = embeddedIPv4(lower);
+  if (embedded) return isBlockedIPv4(embedded);
   return false;
+}
+
+// Extract the IPv4 address embedded in an IPv6 address, or null.
+// Handles IPv4-mapped (::ffff:a.b.c.d, ::ffff:xxxx:xxxx, and the
+// uncompressed 0:0:0:0:0:ffff:... form) and IPv4-compatible
+// (::a.b.c.d) addresses. Hex groups are converted (c0a8:1 → 192.168.0.1).
+function embeddedIPv4(lower) {
+  const m = lower.match(/^(?:::ffff:|0:0:0:0:0:ffff:)(.+)$/) || lower.match(/^::(.+)$/);
+  if (!m) return null;
+  const rest = m[1];
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(rest)) return rest; // dotted quad
+  const hex = rest.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (hex) {
+    const hi = parseInt(hex[1], 16);
+    const lo = parseInt(hex[2], 16);
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+  return null;
 }
 
 function isBlockedIp(ip) {
@@ -68,7 +101,12 @@ async function validateUrl(rawUrl) {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error(`Only http and https URLs can be opened (got ${url.protocol}).`);
   }
-  const host = url.hostname.toLowerCase();
+  // Node's URL parser keeps the brackets in `hostname` for IPv6
+  // literals whose embedded IPv4 was converted to hex
+  // (http://[::ffff:192.168.0.1]/ → hostname "[::ffff:c0a8:1]").
+  // Strip them before any check, or net.isIP() sees "[...]" and the
+  // address slips past the direct-IP check into DNS lookup.
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (!host || BLOCKED_HOSTNAMES.has(host)) {
     throw new Error(`That address is not allowed: ${host || rawUrl}`);
   }
@@ -97,4 +135,4 @@ async function validateUrl(rawUrl) {
   return url.toString();
 }
 
-module.exports = { validateUrl, isBlockedIp };
+module.exports = { validateUrl, isBlockedIp, embeddedIPv4 };
