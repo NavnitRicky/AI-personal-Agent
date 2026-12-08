@@ -51,8 +51,13 @@ function StepRow({ step, index }) {
   );
 }
 
-export default function AgentPanel({ task, onCancel, onApprove, onReject, onClose }) {
+export default function AgentPanel({ task, onCancel, onApprove, onReject, onClose, onUpdateDraft }) {
   const [showPlan, setShowPlan] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [editRecipient, setEditRecipient] = useState('');
+  const [editMessage, setEditMessage] = useState('');
+  const [editError, setEditError] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
   if (!task) return null;
   const active = ['pending', 'planning', 'running'].includes(task.status);
   const awaiting = task.status === 'awaiting_approval';
@@ -62,7 +67,34 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
   // recipient, and what went wrong if no draft could be prepared.
   // The draft lives in toolResults.prepare_message — the panel used
   // to read only task.summary, which is empty while a task waits.
+  // For WhatsApp sends the card also shows the resolved number (or
+  // the ambiguity) from toolResults.whatsapp_contact.
   const approval = awaiting ? getApprovalDetails(task) : null;
+  const isWhatsApp = Boolean(approval?.isWhatsApp);
+
+  const startEditing = () => {
+    setEditRecipient(approval?.recipient || '');
+    setEditMessage(approval?.draft || '');
+    setEditError('');
+    setEditing(true);
+  };
+
+  const saveEdit = async () => {
+    if (!editRecipient.trim() || !editMessage.trim()) {
+      setEditError('Both a recipient and a message are required.');
+      return;
+    }
+    setSavingEdit(true);
+    setEditError('');
+    try {
+      await onUpdateDraft({ recipient: editRecipient.trim(), message: editMessage.trim() });
+      setEditing(false);
+    } catch (err) {
+      setEditError(err.message || 'Could not save the edit.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
   const progress =
     task.totalSteps > 0 ? Math.round(((task.stepIndex || 0) + (done ? 1 : 0)) / task.totalSteps * 100) : active ? 10 : 100;
   const steps = Array.isArray(task.steps) ? task.steps : [];
@@ -154,50 +186,147 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
           <p className="mt-1 text-sm leading-relaxed text-text">
             {task.approvalDescription || 'This task wants to do something that needs your permission.'}
           </p>
-          {approval && approval.recipient && (
+          {task.errorMessage && (
+            <p className="mt-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-400">{task.errorMessage}</p>
+          )}
+          {isWhatsApp && (
             <p className="mt-2 text-sm text-text-2">
-              <span className="font-medium text-text">To:</span> {approval.recipient}
+              <span className="font-medium text-text">Platform:</span> WhatsApp
             </p>
           )}
-          {approval && approval.purpose && approval.purpose !== task.instruction && (
-            <p className="mt-1 text-sm text-text-2">
-              <span className="font-medium text-text">About:</span> {approval.purpose}
-            </p>
-          )}
-          {approval && approval.draft ? (
-            <div className="mt-3 rounded-xl border border-border bg-panel px-3 py-2">
-              <p className="text-xs font-semibold text-text-2">Draft message</p>
-              <div className="mt-1 text-sm leading-relaxed break-words whitespace-pre-wrap text-text">
-                <MarkdownText text={approval.draft} />
+          {editing ? (
+            <div className="mt-3 space-y-2">
+              <label className="block">
+                <span className="text-xs font-semibold text-text-2">Recipient</span>
+                <input
+                  type="text"
+                  value={editRecipient}
+                  onChange={(e) => setEditRecipient(e.target.value)}
+                  placeholder="Contact name or phone number"
+                  className="mt-1 w-full rounded-xl border border-border bg-panel px-3 py-2 text-sm text-text outline-none"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-semibold text-text-2">Message</span>
+                <textarea
+                  value={editMessage}
+                  onChange={(e) => setEditMessage(e.target.value)}
+                  rows={4}
+                  className="mt-1 w-full resize-y rounded-xl border border-border bg-panel px-3 py-2 text-sm text-text outline-none"
+                />
+              </label>
+              {editError && <p className="text-sm text-red-400">{editError}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={saveEdit}
+                  disabled={savingEdit}
+                  className="rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90 disabled:opacity-50"
+                >
+                  {savingEdit ? 'Saving…' : 'Save changes'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing(false)}
+                  className="rounded-xl border border-border bg-panel px-4 py-2 text-sm font-medium text-text transition hover:bg-panel-2"
+                >
+                  Back
+                </button>
               </div>
+              <p className="text-xs text-text-3">Saving re-checks the contact — approving afterwards approves the edited version, never the old one.</p>
             </div>
-          ) : approval && approval.error ? (
-            <p className="mt-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-400">{approval.error}</p>
           ) : (
-            <p className="mt-2 text-sm text-text-2">No draft was prepared. Nothing has been sent or changed.</p>
+            <>
+              {approval && approval.recipient && (
+                <p className="mt-2 text-sm text-text-2">
+                  <span className="font-medium text-text">To:</span> {approval.recipient}
+                </p>
+              )}
+              {isWhatsApp && approval?.phone && (
+                <p className="mt-1 text-sm text-text-2">
+                  <span className="font-medium text-text">Number:</span> {approval.phone}
+                </p>
+              )}
+              {isWhatsApp && !approval?.phone && approval?.contactStatus === 'ambiguous' && (
+                <div className="mt-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+                  <p className="text-sm font-medium text-amber-300">More than one contact matches — pick one:</p>
+                  <ul className="mt-1 list-disc pl-5 text-sm text-text-2">
+                    {approval.candidates.map((c, i) => (
+                      <li key={i}>
+                        {c.name}
+                        {c.detail ? ` — ${c.detail}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1 text-xs text-text-3">Use Edit below to enter the exact name or phone number.</p>
+                </div>
+              )}
+              {isWhatsApp && !approval?.phone && approval?.contactStatus === 'not_found' && (
+                <p className="mt-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
+                  No WhatsApp contact named “{approval.recipient}” was found. Use Edit below to correct the name or enter their phone number.
+                </p>
+              )}
+              {isWhatsApp && !approval?.phone && approval?.contactStatus === 'uncertain' && (
+                <p className="mt-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
+                  {approval.contactDetail || 'The number could not be confirmed — it will be checked again when you approve.'}
+                </p>
+              )}
+              {approval && approval.purpose && approval.purpose !== task.instruction && (
+                <p className="mt-1 text-sm text-text-2">
+                  <span className="font-medium text-text">About:</span> {approval.purpose}
+                </p>
+              )}
+              {approval && approval.draft ? (
+                <div className="mt-3 rounded-xl border border-border bg-panel px-3 py-2">
+                  <p className="text-xs font-semibold text-text-2">Draft message</p>
+                  <div className="mt-1 text-sm leading-relaxed break-words whitespace-pre-wrap text-text">
+                    <MarkdownText text={approval.draft} />
+                  </div>
+                </div>
+              ) : approval && approval.error ? (
+                <p className="mt-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-400">{approval.error}</p>
+              ) : (
+                <p className="mt-2 text-sm text-text-2">No draft was prepared. Nothing has been sent or changed.</p>
+              )}
+            </>
           )}
           {task.summary && (
             <div className="mt-2 text-sm leading-relaxed text-text-2">
               <MarkdownText text={task.summary} />
             </div>
           )}
-          <div className="mt-3 flex gap-2">
-            <button
-              type="button"
-              onClick={onApprove}
-              className="rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90"
-            >
-              Approve
-            </button>
-            <button
-              type="button"
-              onClick={onReject}
-              className="rounded-xl border border-border bg-panel px-4 py-2 text-sm font-medium text-text transition hover:bg-panel-2"
-            >
-              Reject
-            </button>
-          </div>
-          <p className="mt-2 text-xs text-text-3">Nothing will happen until you approve. Rejecting cancels the task.</p>
+          {!editing && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={onApprove}
+                className="rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90"
+              >
+                {isWhatsApp ? 'Approve and Send' : 'Approve'}
+              </button>
+              {isWhatsApp && onUpdateDraft && (
+                <button
+                  type="button"
+                  onClick={startEditing}
+                  className="rounded-xl border border-border bg-panel px-4 py-2 text-sm font-medium text-text transition hover:bg-panel-2"
+                >
+                  Edit
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onReject}
+                className="rounded-xl border border-border bg-panel px-4 py-2 text-sm font-medium text-text transition hover:bg-panel-2"
+              >
+                {isWhatsApp ? 'Cancel' : 'Reject'}
+              </button>
+            </div>
+          )}
+          <p className="mt-2 text-xs text-text-3">
+            {isWhatsApp
+              ? 'Nothing will be sent until you approve. Cancelling ends the task — nothing is sent.'
+              : 'Nothing will happen until you approve. Rejecting cancels the task.'}
+          </p>
         </div>
       )}
 

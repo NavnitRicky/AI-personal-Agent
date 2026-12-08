@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bot,
   Brain,
+  MessageCircle,
   MessageSquareText,
   Mic,
   Moon,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import AgentTaskHistory from './AgentTaskHistory.jsx';
 import MemoryManager from './MemoryManager.jsx';
+import WhatsAppSettings from './WhatsAppSettings.jsx';
 
 // Settings — every control here does something real. Nothing is a
 // placeholder: theme flips the app, voice settings feed the browser
@@ -253,16 +255,26 @@ export default function SettingsPanel({
                 <p className="text-xs leading-relaxed text-text-3">
                   Web research and browser tasks the agent ran for you. Read-only tasks (searching,
                   opening public pages) run on their own; anything that sends, publishes, buys or
-                  deletes always waits for your approval first.
+                  deletes always waits for your approval first. WhatsApp sends appear here too.
                 </p>
                 <AgentTaskHistory refreshKey={open} />
+              </Section>
+
+              <Section icon={MessageCircle} title="WhatsApp">
+                <p className="text-xs leading-relaxed text-text-3">
+                  Connect WhatsApp Web so the agent can send WhatsApp messages for you — always after
+                  your approval on the task card, never on its own. Scan the QR code with your phone.
+                </p>
+                <WhatsAppSettings />
               </Section>
 
               <Section icon={Shield} title="Privacy & security">
                 <p className="text-xs leading-relaxed text-text-3">
                   Your chats are stored in <span className="font-mono">backend/data/history.json</span> on
                   your own computer only — they are never pushed to GitHub. Your Groq key lives in{' '}
-                  <span className="font-mono">backend/.env</span> on your computer only.
+                  <span className="font-mono">backend/.env</span> on your computer only. The WhatsApp session
+                  lives in <span className="font-mono">backend/data/whatsapp-state.json</span> on your computer
+                  only — disconnecting in the WhatsApp section forgets it.
                 </p>
                 <button
                   type="button"

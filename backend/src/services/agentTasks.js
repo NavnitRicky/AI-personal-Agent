@@ -200,6 +200,35 @@ function approveTask(id) {
   return updateTask(id, { status: 'running', approvedAt: nowIso(), approvalRequired: false });
 }
 
+// Edit the draft of a task that is waiting for approval (the
+// approval card's Edit action). The recipient/message on the card,
+// the draft, and the send step's args are updated together — they
+// must never disagree about what would be sent. The previous
+// contact resolution is cleared: the edited recipient has to be
+// re-resolved before approval, so the user always approves the
+// edited version, never the pre-edit one. Returns the updated task,
+// or null when the task is not awaiting approval.
+function updateTaskDraft(id, { recipient, message }) {
+  const task = tasks.get(id);
+  if (!task || task.status !== 'awaiting_approval') return null;
+  const cleanRecipient = typeof recipient === 'string' ? recipient.trim() : '';
+  const cleanMessage = typeof message === 'string' ? message.trim() : '';
+  if (!cleanRecipient || !cleanMessage) return 'invalid';
+  const toolResults = { ...(task.toolResults || {}) };
+  toolResults.prepare_message = {
+    ...(toolResults.prepare_message || {}),
+    draft: cleanMessage,
+    recipient: cleanRecipient,
+  };
+  delete toolResults.whatsapp_contact;
+  const syncSteps = (list) =>
+    (list || []).map((s) =>
+      s.tool === 'send_whatsapp' ? { ...s, args: { ...(s.args || {}), recipient: cleanRecipient, message: cleanMessage } } : s
+    );
+  const plan = task.plan ? { ...task.plan, steps: syncSteps(task.plan.steps) } : task.plan;
+  return updateTask(id, { toolResults, steps: syncSteps(task.steps), plan });
+}
+
 function rejectTask(id) {
   const task = tasks.get(id);
   if (!task || task.status !== 'awaiting_approval') return null;
@@ -216,5 +245,6 @@ module.exports = {
   cancelTask,
   approveTask,
   rejectTask,
+  updateTaskDraft,
   enqueue,
 };

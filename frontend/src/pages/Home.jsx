@@ -24,6 +24,7 @@ import {
   cancelAgentTask,
   approveAgentTask,
   rejectAgentTask,
+  updateAgentTaskDraft,
 } from '../services/apiService.js';
 import { speakWithBrowserVoice, stopAudio } from '../services/audioService.js';
 import { stripMarkdownForSpeech } from '../utils/stripMarkdownForSpeech.js';
@@ -382,6 +383,16 @@ export default function Home() {
     }
   };
 
+  // Edit the recipient/message of a task awaiting approval (WhatsApp
+  // approval card). The backend re-resolves the contact and returns
+  // the updated task — approving afterwards approves the edited
+  // version, never the pre-edit one.
+  const handleAgentUpdateDraft = async ({ recipient, message }) => {
+    if (!agentTask) return;
+    const task = await updateAgentTaskDraft(agentTask.id, { recipient, message });
+    setAgentTask(task);
+  };
+
   // Send a message — from voice (transcribed) or from typing — and get
   // the reply back. Used by both paths, so typed chats are saved and
   // answered from history exactly like voice chats.
@@ -696,6 +707,7 @@ export default function Home() {
             onApprove={handleAgentApprove}
             onReject={handleAgentReject}
             onClose={() => setAgentTask(null)}
+            onUpdateDraft={handleAgentUpdateDraft}
           />
         )}
 

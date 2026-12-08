@@ -52,18 +52,32 @@ export default function AgentTaskHistory({ refreshKey }) {
 
   return (
     <ul className="space-y-2">
-      {tasks.map((t) => (
-        <li key={t.id} className="rounded-xl border border-border bg-bg px-3 py-2">
-          <div className="flex items-center gap-2">
-            <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[t.status] || STATUS_DOT.pending}`} />
-            <p className="min-w-0 flex-1 truncate text-sm text-text">{t.instruction}</p>
-            <span className="shrink-0 text-[11px] text-text-3">{formatTime(t.createdAt)}</span>
-          </div>
-          <p className="mt-0.5 pl-4 text-xs text-text-3">
-            {t.status === 'completed' ? 'Completed' : t.status === 'failed' ? `Failed${t.errorMessage ? ` — ${t.errorMessage}` : ''}` : t.status === 'cancelled' ? 'Cancelled' : t.status === 'awaiting_approval' ? 'Waiting for approval' : t.currentStep || t.status}
-          </p>
-        </li>
-      ))}
+      {tasks.map((t) => {
+        // WhatsApp send outcome, when this task sent (or tried to send) one.
+        const send = t.toolResults?.send_whatsapp;
+        const contact = t.toolResults?.whatsapp_contact;
+        return (
+          <li key={t.id} className="rounded-xl border border-border bg-bg px-3 py-2">
+            <div className="flex items-center gap-2">
+              <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[t.status] || STATUS_DOT.pending}`} />
+              <p className="min-w-0 flex-1 truncate text-sm text-text">{t.instruction}</p>
+              <span className="shrink-0 text-[11px] text-text-3">{formatTime(t.createdAt)}</span>
+            </div>
+            <p className="mt-0.5 pl-4 text-xs text-text-3">
+              {t.status === 'completed' ? 'Completed' : t.status === 'failed' ? `Failed${t.errorMessage ? ` — ${t.errorMessage}` : ''}` : t.status === 'cancelled' ? 'Cancelled' : t.status === 'awaiting_approval' ? 'Waiting for approval' : t.currentStep || t.status}
+            </p>
+            {send && (
+              <p className="mt-0.5 pl-4 text-xs text-text-2">
+                WhatsApp → {send.to || contact?.name || 'contact'}
+                {send.phone ? ` (${send.phone})` : ''}
+                {' — '}
+                {send.status === 'sent' ? 'sent' : send.status === 'uncertain' ? 'sent, but not confirmed — check WhatsApp' : `not sent (${send.detail || send.status})`}
+                {send.sentAt ? ` · ${formatTime(send.sentAt)}` : ''}
+              </p>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

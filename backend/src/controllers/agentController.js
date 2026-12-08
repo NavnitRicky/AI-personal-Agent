@@ -6,6 +6,8 @@
 // POST   /api/agent/tasks/:id/cancel  — cancel an active task
 // POST   /api/agent/tasks/:id/approve — approve a task awaiting approval
 // POST   /api/agent/tasks/:id/reject  — reject a task awaiting approval
+// PATCH  /api/agent/tasks/:id/draft   — edit the recipient/message of a task awaiting approval
+//                                       (re-resolves the contact; the edited version is what gets approved)
 //
 // Tasks run asynchronously: execute returns immediately (202) with
 // the created task, and the frontend polls GET /tasks/:id until the
@@ -13,7 +15,7 @@
 // as the rest of MyPersonalAI: tasks belong to the one owner id, and
 // there is no login yet (see agentTasks.js).
 const tasks = require('../services/agentTasks');
-const { executeTask, finishApprovedTask } = require('../services/agentExecutor');
+const { executeTask, finishApprovedTask, refreshContactResolution } = require('../services/agentExecutor');
 
 const MAX_INSTRUCTION_CHARS = 2000;
 
@@ -111,4 +113,25 @@ function reject(req, res) {
   res.json({ success: true, task });
 }
 
-module.exports = { execute, list, getOne, cancel, approve, reject };
+async function updateDraft(req, res, next) {
+  try {
+    const { recipient, message } = req.body || {};
+    const updated = tasks.updateTaskDraft(req.params.id, { recipient, message });
+    if (updated === 'invalid') {
+      return res.status(400).json({ success: false, message: 'Both a recipient and a message are required.' });
+    }
+    if (!updated) {
+      return res.status(409).json({ success: false, message: 'This task is not waiting for approval, so its draft cannot be edited.' });
+    }
+    // Re-resolve the edited recipient now, so the card shows the
+    // fresh number (or the problem) before the user approves the
+    // edited version. A resolution failure leaves the edited draft
+    // in place with an 'uncertain' contact — approval re-checks it.
+    const fresh = await refreshContactResolution(req.params.id);
+    res.json({ success: true, task: fresh || updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { execute, list, getOne, cancel, approve, reject, updateDraft };

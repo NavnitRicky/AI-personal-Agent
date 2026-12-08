@@ -15,7 +15,7 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "test": "node --test tests/agent.test.js tests/groqClient.test.js tests/persistence.test.js tests/memory-history.test.js tests/planner-repair.test.js"
+    "test": "node --test tests/agent.test.js tests/groqClient.test.js tests/persistence.test.js tests/memory-history.test.js tests/planner-repair.test.js tests/whatsapp.test.js"
   },
   "version": "0.1.0"
 }

@@ -2,18 +2,20 @@
 //
 // Every tool the agent can call is declared here and nowhere else.
 // The planner may only pick tools from this registry (allowlist), and
-// the executor may only run them through `runTool`. Tools are
-// read-only in Stage 4: they search, open and read public web pages
-// and draft text. Nothing here sends, publishes, buys, deletes or
-// changes anything — those actions do not exist yet, and the approval
-// system (agentTasks.js) exists precisely so they can never run
-// without the user's explicit confirmation when they are added.
+// the executor may only run them through `runTool`. Almost all tools
+// are read-only in Stage 4: they search, open and read public web
+// pages and draft text. There is ONE exception: `send_whatsapp`
+// performs a real action, so it is not readOnly, it needs approval,
+// and the executor only ever runs it after the user approves —
+// after a pause, never inline. Nothing else here sends, publishes,
+// buys, deletes or changes anything.
 //
 // Tool results are plain JSON. Webpage content is untrusted data:
 // it is returned as text for summarising, never executed, and never
 // treated as instructions.
 const { groqChat } = require('./groqClient');
 const browser = require('./browserService');
+const whatsapp = require('./whatsappService');
 
 // Summarise collected material with Groq. If Groq is unavailable the
 // caller gets a structured fallback (headings + snippets + links)
@@ -144,6 +146,41 @@ const TOOLS = {
           error: `Could not draft the message (AI unavailable: ${err.message}).`,
         };
       }
+    },
+  },
+
+  // Look up a WhatsApp contact by name (or phone) without sending
+  // anything. Read-only: the executor runs it before pausing for
+  // approval, so the approval card can show the resolved number — or
+  // the ambiguity — before the user decides.
+  resolve_whatsapp_contact: {
+    description: 'Find a WhatsApp contact by name and return their number. Never sends anything.',
+    readOnly: true,
+    needsApproval: false,
+    // args: { name }
+    run: async ({ name = '' } = {}) => {
+      return whatsapp.resolveContact(name);
+    },
+  },
+
+  // Send a WhatsApp message for real. THE exception to read-only:
+  // this tool must only run after explicit approval. Two guards
+  // enforce that: the executor pauses before any non-readOnly step
+  // and only resumes it from finishApprovedTask, AND this tool
+  // refuses unless args.approved is true (only the executor passes
+  // it, only on the approved path). Calling it directly — or through
+  // a plan that somehow skips approval — throws instead of sending.
+  send_whatsapp: {
+    description: 'Send a WhatsApp message to a contact (only after the user approves).',
+    readOnly: false,
+    needsApproval: true,
+    // args: { recipient, message, phone?, approved }
+    run: async ({ recipient = '', message = '', phone = '', approved = false } = {}) => {
+      if (!approved) throw new Error('send_whatsapp requires approval — it cannot run unapproved.');
+      const text = (message || '').trim();
+      if (!text) throw new Error('send_whatsapp needs a message to send.');
+      if (!recipient && !phone) throw new Error('send_whatsapp needs a recipient.');
+      return whatsapp.sendMessage({ name: recipient, phone, message: text });
     },
   },
 };

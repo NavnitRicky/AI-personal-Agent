@@ -111,8 +111,20 @@ test('planner: a URL produces an open step', () => {
   assert.equal(plan.steps[0].args.url, 'https://example.com');
 });
 
-test('planner: preparing a message produces a draft step', () => {
+test('planner: preparing a message for a named person produces a draft-then-send plan', () => {
+  // "Message + named recipient" is a WhatsApp send: the plan drafts
+  // first, then sends only after approval.
   const plan = ruleBasedPlan('Prepare a message for Raushan');
+  assert.equal(plan.kind, 'send_whatsapp');
+  assert.deepEqual(
+    plan.steps.map((s) => s.tool),
+    ['prepare_message', 'send_whatsapp']
+  );
+  assert.equal(plan.needsApproval, true);
+});
+
+test('planner: preparing a note (no send verb) still produces a draft-only step', () => {
+  const plan = ruleBasedPlan('Prepare a note for Raushan');
   assert.equal(plan.kind, 'prepare_message');
   assert.equal(plan.steps[0].tool, 'prepare_message');
 });
@@ -151,17 +163,23 @@ test('extractUrls finds http(s) links', () => {
 });
 
 // --- Tool registry ---
-test('tool registry lists the Stage 4 tools, all read-only', () => {
+test('tool registry lists the Stage 4 tools, all read-only except send_whatsapp', () => {
   const names = listTools().map((t) => t.name).sort();
   assert.deepEqual(names, [
     'browser_extract',
     'browser_open',
     'browser_search',
     'prepare_message',
+    'resolve_whatsapp_contact',
+    'send_whatsapp',
     'summarize_results',
     'web_search',
   ]);
-  assert.ok(listTools().every((t) => t.readOnly === true));
+  // Every tool is read-only except send_whatsapp, which is the one
+  // action that changes the world — and it only ever runs after
+  // explicit approval.
+  assert.ok(listTools().filter((t) => t.name !== 'send_whatsapp').every((t) => t.readOnly === true));
+  assert.equal(listTools().find((t) => t.name === 'send_whatsapp').readOnly, false);
 });
 
 test('runTool refuses unknown tools', async () => {

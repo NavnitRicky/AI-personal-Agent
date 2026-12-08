@@ -6,22 +6,25 @@
 // execution actually succeeds; any failure marks it failed and keeps
 // the partial results and the error on the task.
 //
-// Approval: when the plan needs approval, the executor runs only the
-// read-only preparation steps (e.g. drafting a message), then pauses
-// the task at awaiting_approval and returns — it does NOT hold the
-// execution queue while waiting. Approving resumes the task through
-// finishApprovedTask; rejecting cancels it. Stage 4 has no tool that
-// performs a consequential action, so an approved task finishes with
-// an honest note that the action is not connected yet, plus whatever
-// was prepared. Nothing is ever executed "as if" it succeeded.
+// Approval: read-only preparation steps run first (drafting a
+// message, searching, opening pages). Before the FIRST step that
+// changes the world (any non-readOnly tool, currently only
+// send_whatsapp), the executor pauses at awaiting_approval and
+// returns — it does NOT hold the execution queue while waiting.
+// Approving resumes the task through finishApprovedTask, which runs
+// only the remaining gated steps. Rejecting cancels it. Nothing is
+// ever executed "as if" it succeeded, and an approved task that
+// already sent can never send twice (idempotency — see
+// finishApprovedTask).
 //
 // Tool results are data, never instructions: a step's output is
 // collected and summarised, never fed back into the planner.
 const { planTask } = require('./agentPlanner');
-const { runTool } = require('./agentTools');
+const { getTool, runTool } = require('./agentTools');
 const { getAIResponse } = require('./aiService');
 const { listMemories } = require('./memoryService');
 const { rankMemories } = require('./memoryRetrieval');
+const whatsapp = require('./whatsappService');
 const tasks = require('./agentTasks');
 
 const STEP_TIMEOUT_MS = 120000;
@@ -105,7 +108,11 @@ async function executeTask(taskId) {
       return finishWithAnswer(taskId, memories);
     }
 
-    // Run the read-only preparation steps.
+    // Run the read-only preparation steps. A step that changes the
+    // world (any tool with readOnly: false — currently only
+    // send_whatsapp) NEVER runs here: the loop pauses before it and
+    // waits for the user's approval. This holds even if a plan
+    // somehow forgot needsApproval — the tool itself is the gate.
     tasks.updateTask(taskId, { status: 'running' });
     const collectedSources = [];
     let toolResults = {};
@@ -116,6 +123,10 @@ async function executeTask(taskId) {
         return tasks.getTask(taskId);
       }
       const step = steps[i];
+      const tool = getTool(step.tool);
+      if (tool && !tool.readOnly) {
+        return pauseForApproval(taskId, plan, steps, toolResults, collectedSources);
+      }
       tasks.updateTask(taskId, {
         currentStep: step.purpose || step.tool,
         currentTool: step.tool,
@@ -163,6 +174,119 @@ async function executeTask(taskId) {
 
     return finishTask(taskId, toolResults, collectedSources);
   });
+}
+
+// Resolve the recipient of a WhatsApp send before the user is asked
+// to approve it, so the approval card can show the number — or the
+// problem — instead of a name alone. Returns { contact, recipient,
+// message, phone } on any outcome the card can show (resolved /
+// ambiguous / not_found / uncertain), or { failed } when the send
+// cannot run at all
+// (WhatsApp not connected, nobody named): then the task fails fast
+// with guidance instead of pausing on an action that cannot run.
+async function resolveSendContact(task, sendStep, toolResults) {
+  const draft = toolResults.prepare_message || {};
+  const recipient = ((sendStep.args && sendStep.args.recipient) || draft.recipient || '').trim();
+  const message = ((sendStep.args && sendStep.args.message) || draft.draft || '').trim();
+  if (!recipient) {
+    return { failed: 'I could not tell who to send this WhatsApp message to. Please name the contact or give their number.' };
+  }
+  let status;
+  try {
+    status = await whatsapp.getStatus();
+  } catch (err) {
+    return { failed: `Could not reach WhatsApp: ${err.message}` };
+  }
+  if (!status || status.status !== 'connected') {
+    return { failed: 'WhatsApp is not connected. Connect it in Settings → WhatsApp (scan the QR code with your phone), then send the message again.' };
+  }
+  const phoneArg = ((sendStep.args && sendStep.args.phone) || '').trim();
+  if (phoneArg) {
+    // A phone given directly is used as-is after validation; the
+    // name (if any) is only the display label.
+    const normalized = whatsapp.normalizePhone(phoneArg);
+    if (!normalized) {
+      return { failed: `"${phoneArg}" does not look like a valid phone number.` };
+    }
+    return { contact: { status: 'resolved', name: recipient, phone: normalized, candidates: [] }, recipient, message, phone: normalized };
+  }
+  let resolution;
+  try {
+    resolution = await whatsapp.resolveContact(recipient);
+  } catch (err) {
+    return { failed: `Could not look up "${recipient}" on WhatsApp: ${err.message}` };
+  }
+  return { contact: resolution, recipient, message, phone: resolution.phone || '' };
+}
+
+// Pause a task before its first world-changing step. The preparation
+// already ran (draft, search results); the gated step has NOT run
+// and will not run until the user approves. For a WhatsApp send the
+// contact is resolved now, so the card shows the number.
+async function pauseForApproval(taskId, plan, steps, toolResults, collectedSources) {
+  const task = tasks.getTask(taskId);
+  if (!task) return null;
+  const sendStep = (plan.steps || []).find((s) => s.tool === 'send_whatsapp');
+  const results = { ...(toolResults || {}) };
+  if (sendStep) {
+    // The send text is the draft when the plan left it blank (the
+    // rules plan does): surface it as the draft so the card always
+    // shows exactly what would be sent.
+    if (!results.prepare_message) {
+      results.prepare_message = {
+        draft: (sendStep.args && sendStep.args.message) || '',
+        recipient: (sendStep.args && sendStep.args.recipient) || '',
+        purpose: task.instruction,
+      };
+    }
+    const resolved = await resolveSendContact(task, sendStep, results);
+    if (resolved.failed) {
+      return tasks.updateTask(taskId, {
+        status: 'failed',
+        steps,
+        toolResults: results,
+        sources: collectedSources,
+        errorMessage: resolved.failed,
+      });
+    }
+    results.whatsapp_contact = resolved.contact;
+    // Sync the send step args (plan and the steps copy) with the
+    // draft: what the user sees on the card is what gets sent.
+    const synced = { ...(sendStep.args || {}), recipient: resolved.recipient, message: resolved.message };
+    if (resolved.phone) synced.phone = resolved.phone;
+    sendStep.args = synced;
+    const sIdx = steps.findIndex((s) => s.tool === 'send_whatsapp');
+    if (sIdx >= 0) steps[sIdx] = { ...steps[sIdx], args: { ...synced } };
+  }
+  return tasks.updateTask(taskId, {
+    status: 'awaiting_approval',
+    currentStep: 'Waiting for your approval',
+    approvalRequired: true,
+    approvalDescription: plan.approvalDescription || task.approvalDescription || '',
+    plan,
+    toolResults: results,
+    sources: collectedSources,
+    steps,
+  });
+}
+
+// Re-resolve the contact for an edited draft (the approval card's
+// Edit action): the user may have changed the recipient, so the
+// number on the card must be re-checked before they approve the
+// edited version. Used by the draft-update endpoint; never throws.
+async function refreshContactResolution(taskId) {
+  const task = tasks.getTask(taskId);
+  if (!task || task.status !== 'awaiting_approval') return task;
+  const sendStep = (task.plan?.steps || []).find((s) => s.tool === 'send_whatsapp');
+  if (!sendStep) return task;
+  const results = { ...(task.toolResults || {}) };
+  const resolved = await resolveSendContact(task, sendStep, results);
+  if (resolved.failed) {
+    results.whatsapp_contact = { status: 'uncertain', detail: resolved.failed };
+  } else {
+    results.whatsapp_contact = resolved.contact;
+  }
+  return tasks.updateTask(taskId, { toolResults: results });
 }
 
 // Guarantee the summary ends with a Sources section listing every
@@ -229,27 +353,155 @@ async function finishWithAnswer(taskId, memories) {
   }
 }
 
-// Resume a task the user approved. Stage 4 has no tool that performs
-// a consequential action, so this records the approval and finishes
-// honestly: the preparation (draft) is kept, and the task says the
-// action itself is not connected yet.
+// Resume a task the user approved. Runs only the remaining gated
+// steps (the world-changing ones the executor paused before).
+// Idempotent: a task that already sent (toolResults.send_whatsapp
+// status 'sent') completes again with the same result and never
+// sends twice — a double approve or a retry after success cannot
+// duplicate the message. A send whose outcome is 'uncertain' fails
+// the task honestly instead of claiming success or retrying blindly.
 async function finishApprovedTask(taskId) {
   return tasks.enqueue(async () => {
     const task = tasks.getTask(taskId);
     if (!task || task.status !== 'running') return task;
-    const draft = task.toolResults?.prepare_message?.draft || '';
-    const action = task.approvalDescription || 'the requested action';
-    const note = draft
-      ? `Approved. Here is what was prepared:\n\n${draft}\n\nNote: ${action} is not connected in Stage 4 yet — nothing was sent. The draft above is ready to copy.`
-      : `Approved, but ${action} is not connected in Stage 4 yet — nothing was sent or changed.`;
+    const toolResults = { ...(task.toolResults || {}) };
+    const steps = Array.isArray(task.steps) ? task.steps.map((s) => ({ ...s })) : [];
+    const sendStep = (task.plan?.steps || []).find((s) => s.tool === 'send_whatsapp');
+
+    // No send step (prepare-only task, e.g. an email draft): the old
+    // honest behaviour — the preparation is kept, the action itself
+    // is not connected, nothing was sent.
+    if (!sendStep) {
+      const draft = toolResults.prepare_message?.draft || '';
+      const action = task.approvalDescription || 'the requested action';
+      const note = draft
+        ? `Approved. Here is what was prepared:\n\n${draft}\n\nNote: ${action} is not connected in Stage 4 yet — nothing was sent. The draft above is ready to copy.`
+        : `Approved, but ${action} is not connected in Stage 4 yet — nothing was sent or changed.`;
+      return tasks.updateTask(taskId, {
+        status: 'completed',
+        currentStep: 'Done',
+        currentTool: null,
+        summary: task.summary || note,
+        errorMessage: null,
+      });
+    }
+
+    // Already sent? Complete with the recorded result — never resend.
+    if (toolResults.send_whatsapp?.status === 'sent') {
+      const sent = toolResults.send_whatsapp;
+      return tasks.updateTask(taskId, {
+        status: 'completed',
+        currentStep: 'Done',
+        currentTool: null,
+        toolResults,
+        summary: task.summary || `Sent via WhatsApp to ${sent.to}${sent.phone ? ` (${sent.phone})` : ''}.`,
+        errorMessage: null,
+      });
+    }
+
+    // The approved version is what gets sent: the draft may have
+    // been edited on the approval card, so read the recipient and
+    // message from it (falling back to the plan step), not from the
+    // pre-edit plan.
+    const draft = toolResults.prepare_message || {};
+    const recipient = (draft.recipient || sendStep.args?.recipient || '').trim();
+    const message = (draft.draft || sendStep.args?.message || '').trim();
+    const log = Array.isArray(toolResults.send_log) ? [...toolResults.send_log] : [];
+    const fail = (errorMessage, patch = {}) =>
+      tasks.updateTask(taskId, {
+        status: 'failed',
+        currentStep: 'Failed',
+        currentTool: null,
+        toolResults: { ...toolResults, send_log: log },
+        steps,
+        errorMessage,
+        ...patch,
+      });
+
+    if (!message) {
+      return fail('Nothing to send — the message is empty. Edit the draft and approve again.');
+    }
+    if (!recipient && !sendStep.args?.phone) {
+      return fail('No recipient — name the contact or give their number, then approve again.');
+    }
+
+    // Re-validate the (possibly edited) recipient now: the number
+    // on the card may be stale. An unresolvable recipient bounces
+    // the task back to awaiting_approval with the problem attached,
+    // so the user can fix it and approve the corrected version.
+    const contact = await resolveSendContact(task, { ...sendStep, args: { ...sendStep.args, recipient, message } }, toolResults);
+    if (contact.failed || (contact.contact && ['ambiguous', 'not_found', 'uncertain'].includes(contact.contact.status))) {
+      const status = contact.contact?.status;
+      const detail =
+        contact.failed ||
+        (status === 'ambiguous'
+          ? `More than one contact matches "${recipient}" — edit the recipient to the exact name or phone number, then approve again.`
+          : status === 'not_found'
+            ? `No WhatsApp contact named "${recipient}" was found — edit the recipient or enter their phone number, then approve again.`
+            : `Could not confirm a WhatsApp contact for "${recipient}"${contact.contact?.detail ? ` — ${contact.contact.detail}` : ''}. Edit the recipient or enter their phone number, then approve again.`);
+      toolResults.whatsapp_contact = contact.contact || { status: 'uncertain', detail };
+      return tasks.updateTask(taskId, {
+        status: 'awaiting_approval',
+        currentStep: 'Waiting for your approval',
+        approvalRequired: true,
+        approvedAt: null,
+        toolResults,
+        steps,
+        errorMessage: detail,
+      });
+    }
+    const phone = contact.contact?.phone || sendStep.args?.phone || '';
+
+    // Run the send — the only gated step. approved:true is passed
+    // only here, on the approved path; the tool refuses without it.
+    const stepIdx = steps.findIndex((s) => s.tool === 'send_whatsapp');
+    if (stepIdx >= 0) steps[stepIdx] = { ...steps[stepIdx], status: 'running' };
+    tasks.updateTask(taskId, { currentStep: 'Sending via WhatsApp', currentTool: 'send_whatsapp', steps: steps.map((s) => ({ ...s })) });
+    let result;
+    try {
+      result = await withTimeout(
+        runTool('send_whatsapp', { recipient, message, phone, approved: true }),
+        STEP_TIMEOUT_MS,
+        'Send WhatsApp message'
+      );
+    } catch (err) {
+      if (stepIdx >= 0) {
+        steps[stepIdx] = { ...steps[stepIdx], status: 'failed', error: err.message };
+      }
+      log.push({ at: new Date().toISOString(), to: recipient, phone: phone || null, status: 'failed', detail: err.message });
+      return fail(`Could not send the WhatsApp message: ${err.message}`);
+    }
+
+    toolResults.send_whatsapp = result;
+    log.push({
+      at: result.sentAt || new Date().toISOString(),
+      to: result.to,
+      phone: result.phone || phone || null,
+      status: result.status,
+      detail: result.detail || '',
+    });
+    toolResults.send_log = log;
+    if (stepIdx >= 0) {
+      steps[stepIdx] = { ...steps[stepIdx], status: result.status === 'sent' ? 'completed' : 'failed', result };
+    }
+    if (result.status !== 'sent') {
+      return fail(
+        result.status === 'uncertain'
+          ? `WhatsApp send status is uncertain: ${result.detail || 'delivery could not be confirmed'}. Check WhatsApp before retrying, to avoid sending twice.`
+          : `WhatsApp send failed: ${result.detail || 'unknown error'}`
+      );
+    }
     return tasks.updateTask(taskId, {
       status: 'completed',
       currentStep: 'Done',
       currentTool: null,
-      summary: task.summary || note,
+      toolResults,
+      steps,
+      summary: `Sent via WhatsApp to ${result.to}${result.phone ? ` (${result.phone})` : ''} at ${new Date(result.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}:\n\n${message}`,
+      sources: task.sources || [],
       errorMessage: null,
     });
   });
 }
 
-module.exports = { executeTask, finishApprovedTask, ensureSources };
+module.exports = { executeTask, finishApprovedTask, ensureSources, refreshContactResolution };

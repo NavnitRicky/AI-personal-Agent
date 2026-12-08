@@ -172,6 +172,41 @@ export async function rejectAgentTask(id) {
   return data.task;
 }
 
+// Edit the recipient/message of a task that is waiting for approval.
+// The backend re-resolves the contact, so the card shows the fresh
+// number (or the problem) before the edited version is approved.
+export async function updateAgentTaskDraft(id, { recipient, message }) {
+  const data = await apiFetch(`${API_URL}/api/agent/tasks/${id}/draft`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ recipient, message }),
+  });
+  return data.task;
+}
+
+// WhatsApp — connection management for Settings → WhatsApp. The
+// backend holds the session (backend/data/whatsapp-state.json); the
+// frontend only shows status and the QR image.
+export async function getWhatsappStatus() {
+  const data = await apiFetch(`${API_URL}/api/whatsapp/status`);
+  return data.whatsapp;
+}
+
+export async function connectWhatsapp() {
+  const data = await apiFetch(`${API_URL}/api/whatsapp/connect`, { method: 'POST' });
+  return data.whatsapp;
+}
+
+export async function getWhatsappQr() {
+  const data = await apiFetch(`${API_URL}/api/whatsapp/qr`);
+  return data.qr;
+}
+
+export async function disconnectWhatsapp() {
+  const data = await apiFetch(`${API_URL}/api/whatsapp/disconnect`, { method: 'POST' });
+  return data.whatsapp;
+}
+
 // Speak is handled in the browser now (audioService.speakWithBrowserVoice,
 // window.speechSynthesis) — free, no TTS API call. The backend
 // POST /api/voice/speak endpoint is kept for later use, but the UI does

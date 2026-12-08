@@ -55,3 +55,85 @@ test('approval details: missing task returns null', () => {
   assert.equal(getApprovalDetails(null), null);
   assert.equal(getApprovalDetails(undefined), null);
 });
+
+test('approval details: WhatsApp send shows platform, number and resolved contact', () => {
+  const task = {
+    approvalDescription: 'Send a WhatsApp message',
+    plan: {
+      kind: 'send_whatsapp',
+      steps: [
+        { tool: 'prepare_message', args: { recipient: 'Raushan', purpose: 'say hi' } },
+        { tool: 'send_whatsapp', args: { recipient: 'Raushan', message: 'Hi' } },
+      ],
+    },
+    toolResults: {
+      prepare_message: { draft: 'Hi', recipient: 'Raushan', purpose: 'say hi' },
+      whatsapp_contact: { status: 'resolved', name: 'Raushan Kumar', phone: '+15551234567', candidates: [] },
+    },
+  };
+  const d = getApprovalDetails(task);
+  assert.equal(d.isWhatsApp, true);
+  assert.equal(d.platform, 'WhatsApp');
+  assert.equal(d.recipient, 'Raushan');
+  assert.equal(d.draft, 'Hi');
+  assert.equal(d.phone, '+15551234567');
+  assert.equal(d.contactStatus, 'resolved');
+  assert.deepEqual(d.candidates, []);
+});
+
+test('approval details: WhatsApp send with a blank draft falls back to the send step message', () => {
+  // Without a Groq key the draft fails; the send step still carries
+  // the user's own words, and that is what the card must show.
+  const task = {
+    approvalDescription: 'Send a WhatsApp message',
+    plan: {
+      kind: 'send_whatsapp',
+      steps: [{ tool: 'send_whatsapp', args: { recipient: 'Raushan', message: 'Hi' } }],
+    },
+    toolResults: {
+      prepare_message: { draft: '', recipient: 'Raushan', purpose: 'say hi', error: 'Could not draft the message.' },
+    },
+  };
+  const d = getApprovalDetails(task);
+  assert.equal(d.isWhatsApp, true);
+  assert.equal(d.draft, 'Hi');
+  assert.equal(d.phone, '');
+  assert.equal(d.contactStatus, 'unknown');
+});
+
+test('approval details: ambiguous WhatsApp contact surfaces the candidates', () => {
+  const task = {
+    approvalDescription: 'Send a WhatsApp message',
+    plan: { kind: 'send_whatsapp', steps: [{ tool: 'send_whatsapp', args: { recipient: 'Rahul', message: 'Hi' } }] },
+    toolResults: {
+      prepare_message: { draft: 'Hi', recipient: 'Rahul', purpose: 'say hi' },
+      whatsapp_contact: {
+        status: 'ambiguous',
+        candidates: [
+          { name: 'Rahul Sharma', detail: '+15550001111' },
+          { name: 'Rahul Verma', detail: '+15550002222' },
+        ],
+      },
+    },
+  };
+  const d = getApprovalDetails(task);
+  assert.equal(d.isWhatsApp, true);
+  assert.equal(d.contactStatus, 'ambiguous');
+  assert.equal(d.phone, '');
+  assert.equal(d.candidates.length, 2);
+  assert.equal(d.candidates[0].name, 'Rahul Sharma');
+});
+
+test('approval details: non-WhatsApp task has no platform or phone', () => {
+  const task = {
+    approvalDescription: 'Send a message or email — drafting only for now; sending needs approval.',
+    toolResults: {
+      prepare_message: { draft: 'Hello team', recipient: 'the team', purpose: 'Send an email to the team' },
+    },
+  };
+  const d = getApprovalDetails(task);
+  assert.equal(d.isWhatsApp, false);
+  assert.equal(d.platform, '');
+  assert.equal(d.phone, '');
+  assert.equal(d.contactStatus, '');
+});

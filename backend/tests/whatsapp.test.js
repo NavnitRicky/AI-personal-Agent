@@ -1,0 +1,357 @@
+// WhatsApp messaging tests — run with:
+//   node --test tests/whatsapp.test.js
+// (from backend/). No browser, no Groq, no Supabase, no real
+// WhatsApp account: the provider is replaced with a mock through
+// the whatsappService test seam (__setClientOverride), and the
+// planner runs its rules path (no key in this VM). Phone numbers
+// below are fictional 555 numbers, never a real person's number.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const whatsapp = require('../src/services/whatsappService');
+const { matchContacts, normalizePhone, isPhoneLike, scoreName } = whatsapp;
+const { ruleBasedPlan, isWhatsAppSendIntent, extractRecipient, extractMessageText, repairPlan } = require('../src/services/agentPlanner');
+const { runTool, getTool } = require('../src/services/agentTools');
+const tasks = require('../src/services/agentTasks');
+const { executeTask, finishApprovedTask } = require('../src/services/agentExecutor');
+
+// --- Mock WhatsApp provider ------------------------------------------
+// Records every send so the tests can prove a task sent exactly
+// once (or never). Raushan resolves to one fictional number; Rahul
+// matches two contacts (ambiguous); anyone else is not found.
+let sends = [];
+function makeMockClient({ connected = true } = {}) {
+  return {
+    async getStatus() {
+      return connected ? { status: 'connected' } : { status: 'disconnected' };
+    },
+    async resolveContact(query) {
+      const q = (query || '').trim();
+      if (q === 'Raushan') {
+        return { status: 'resolved', name: 'Raushan Kumar', phone: '+15551234567', candidates: [] };
+      }
+      if (q === 'Rahul') {
+        return {
+          status: 'ambiguous',
+          candidates: [
+            { name: 'Rahul Sharma', detail: '+15550001111' },
+            { name: 'Rahul Verma', detail: '+15550002222' },
+          ],
+        };
+      }
+      return { status: 'not_found', candidates: [] };
+    },
+    async sendMessage({ name, phone, message }) {
+      sends.push({ name, phone, message });
+      return { status: 'sent', to: name, phone, sentAt: new Date().toISOString(), detail: 'Mock sent.' };
+    },
+  };
+}
+
+test.afterEach(() => {
+  whatsapp.__clearClientOverride();
+  sends = [];
+});
+
+// --- Phone helpers -----------------------------------------------------
+
+test('normalizePhone strips formatting and requires 8-15 digits', () => {
+  assert.equal(normalizePhone('+1 (555) 123-4567'), '+15551234567');
+  assert.equal(normalizePhone('15551234567'), '+15551234567');
+  assert.equal(normalizePhone('+44 20 7946 0958'), '+442079460958');
+  assert.equal(normalizePhone('not a number'), '');
+  assert.equal(normalizePhone('123'), ''); // too short
+  assert.equal(normalizePhone(''), '');
+  assert.equal(normalizePhone(null), '');
+});
+
+test('isPhoneLike accepts digit strings, rejects names', () => {
+  assert.equal(isPhoneLike('+15551234567'), true);
+  assert.equal(isPhoneLike('Raushan'), false);
+  assert.equal(isPhoneLike(''), false);
+});
+
+test('scoreName ranks exact > first-name > startsWith > includes', () => {
+  assert.equal(scoreName('Raushan Kumar', 'Raushan Kumar'), 100);
+  assert.equal(scoreName('Raushan', 'Raushan Kumar'), 90);
+  assert.equal(scoreName('Rau', 'Raushan Kumar'), 80);
+  assert.equal(scoreName('shan', 'Raushan Kumar'), 50);
+  assert.equal(scoreName('Rahul', 'Raushan Kumar'), 0);
+  assert.equal(scoreName('raushan', 'Raushan Kumar'), 90); // case-insensitive
+  assert.equal(scoreName('', 'Raushan Kumar'), 0);
+});
+
+// --- Contact matching --------------------------------------------------
+
+test('matchContacts resolves a single clear match', () => {
+  const r = matchContacts('Raushan', [
+    { name: 'Raushan Kumar', detail: '+15551234567' },
+    { name: 'Priyanka Kumari', detail: '+15550003333' },
+  ]);
+  assert.equal(r.status, 'resolved');
+  assert.equal(r.name, 'Raushan Kumar');
+});
+
+test('matchContacts stays ambiguous on a first-name tie — never guesses', () => {
+  const r = matchContacts('Rahul', [
+    { name: 'Rahul Sharma', detail: '+15550001111' },
+    { name: 'Rahul Verma', detail: '+15550002222' },
+  ]);
+  assert.equal(r.status, 'ambiguous');
+  assert.equal(r.candidates.length, 2);
+});
+
+test('matchContacts resolves when one candidate clearly outscores the other', () => {
+  const r = matchContacts('Rahul Sharma', [
+    { name: 'Rahul Sharma', detail: '+15550001111' },
+    { name: 'Rahul Verma', detail: '+15550002222' },
+  ]);
+  assert.equal(r.status, 'resolved');
+  assert.equal(r.name, 'Rahul Sharma');
+});
+
+test('matchContacts reports not_found when nothing matches', () => {
+  const r = matchContacts('Nobody', [{ name: 'Raushan Kumar', detail: '+15551234567' }]);
+  assert.equal(r.status, 'not_found');
+  assert.deepEqual(r.candidates, []);
+});
+
+// --- Planner routing ---------------------------------------------------
+
+test('planner routes the three brief examples to a send_whatsapp plan', () => {
+  for (const instruction of [
+    'Send Raushan a WhatsApp message saying Hi',
+    'Tell Rahul I will call him tomorrow',
+    'Message Piyush that I have completed the project',
+  ]) {
+    const plan = ruleBasedPlan(instruction);
+    assert.equal(plan.kind, 'send_whatsapp', instruction);
+    assert.equal(plan.needsApproval, true, instruction);
+    assert.deepEqual(
+      plan.steps.map((s) => s.tool),
+      ['prepare_message', 'send_whatsapp'],
+      instruction
+    );
+  }
+});
+
+test('planner extracts recipient and message text from the instruction', () => {
+  assert.equal(extractRecipient('Send Raushan a WhatsApp message saying Hi'), 'Raushan');
+  assert.equal(extractRecipient('Tell Rahul I will call him tomorrow'), 'Rahul');
+  assert.equal(extractMessageText('Send Raushan a WhatsApp message saying Hi'), 'Hi');
+  assert.equal(extractMessageText('Tell Rahul I will call him tomorrow'), 'I will call him tomorrow');
+  assert.equal(extractMessageText('Message Piyush that I have completed the project'), 'I have completed the project');
+});
+
+test('extractors never treat the word WhatsApp as the recipient or the message', () => {
+  // "Send a WhatsApp message" names nobody: the planner must ask
+  // who it is for instead of planning a send to "Whats".
+  assert.equal(extractRecipient('Send a WhatsApp message'), '');
+  assert.equal(extractMessageText('Send a WhatsApp message'), '');
+  assert.equal(extractRecipient('Send a WhatsApp message to Raushan saying Hi'), 'Raushan');
+  assert.equal(ruleBasedPlan('Send a WhatsApp message').kind, 'answer');
+});
+
+test('isWhatsAppSendIntent is false for email — email keeps its old behaviour', () => {
+  assert.equal(isWhatsAppSendIntent('Send an email to the team saying the meeting moved to 3 PM'), false);
+  assert.equal(isWhatsAppSendIntent('Send Raushan a WhatsApp message saying Hi'), true);
+  assert.equal(isWhatsAppSendIntent('Tell Rahul I will call him tomorrow'), true);
+  assert.equal(isWhatsAppSendIntent('Send my friend a message saying I am busy right now'), true);
+  assert.equal(isWhatsAppSendIntent('What is the capital of France?'), false);
+});
+
+test('repairPlan fills a missing send recipient/message from the instruction', () => {
+  // A blank message is allowed when a prepare step precedes the send
+  // — the executor fills it from the draft at send time.
+  const withPrepare = repairPlan(
+    {
+      kind: 'send_whatsapp',
+      needsApproval: true,
+      steps: [
+        { tool: 'prepare_message', args: { recipient: 'Raushan', purpose: 'say hi' }, purpose: 'Draft' },
+        { tool: 'send_whatsapp', args: { recipient: 'Raushan', message: '' }, purpose: 'Send' },
+      ],
+    },
+    'Send Raushan a WhatsApp message saying Hi'
+  );
+  assert.ok(withPrepare);
+  assert.equal(withPrepare.steps[1].args.recipient, 'Raushan');
+  assert.equal(withPrepare.steps[1].args.message, '');
+  // Without a prepare step the message must come from the instruction.
+  const repaired = repairPlan(
+    {
+      kind: 'send_whatsapp',
+      needsApproval: true,
+      steps: [{ tool: 'send_whatsapp', args: { recipient: '', message: '' }, purpose: 'Send' }],
+    },
+    'Send Raushan a WhatsApp message saying Hi'
+  );
+  assert.ok(repaired);
+  assert.equal(repaired.steps[0].args.recipient, 'Raushan');
+  assert.equal(repaired.steps[0].args.message, 'Hi');
+  // Nothing derivable at all → null → rules fallback.
+  assert.equal(
+    repairPlan(
+      { kind: 'send_whatsapp', needsApproval: true, steps: [{ tool: 'send_whatsapp', args: {}, purpose: 'Send' }] },
+      'Send a WhatsApp message'
+    ),
+    null
+  );
+});
+
+// --- send_whatsapp tool guards ------------------------------------------
+
+test('send_whatsapp tool refuses to run without approval', async () => {
+  whatsapp.__setClientOverride(makeMockClient());
+  await assert.rejects(
+    () => runTool('send_whatsapp', { recipient: 'Raushan', message: 'Hi' }),
+    /requires approval/
+  );
+  assert.equal(sends.length, 0);
+});
+
+test('send_whatsapp tool validates its inputs even when approved', async () => {
+  whatsapp.__setClientOverride(makeMockClient());
+  await assert.rejects(() => runTool('send_whatsapp', { recipient: 'Raushan', message: '   ', approved: true }), /needs a message/);
+  await assert.rejects(() => runTool('send_whatsapp', { recipient: '', message: 'Hi', approved: true }), /needs a recipient/);
+  assert.equal(sends.length, 0);
+});
+
+test('send_whatsapp tool sends once with approval and the mock client', async () => {
+  whatsapp.__setClientOverride(makeMockClient());
+  const result = await runTool('send_whatsapp', { recipient: 'Raushan', message: 'Hi', phone: '+15551234567', approved: true });
+  assert.equal(result.status, 'sent');
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].message, 'Hi');
+  assert.equal(sends[0].phone, '+15551234567');
+});
+
+test('send_whatsapp is the only non-readOnly tool; resolve_whatsapp_contact is read-only', () => {
+  assert.equal(getTool('send_whatsapp').readOnly, false);
+  assert.equal(getTool('send_whatsapp').needsApproval, true);
+  assert.equal(getTool('resolve_whatsapp_contact').readOnly, true);
+  assert.equal(getTool('prepare_message').readOnly, true);
+});
+
+test('resolve_whatsapp_contact returns the mock resolution without sending', async () => {
+  whatsapp.__setClientOverride(makeMockClient());
+  const resolved = await runTool('resolve_whatsapp_contact', { name: 'Raushan' });
+  assert.equal(resolved.status, 'resolved');
+  assert.equal(resolved.phone, '+15551234567');
+  const ambiguous = await runTool('resolve_whatsapp_contact', { name: 'Rahul' });
+  assert.equal(ambiguous.status, 'ambiguous');
+  assert.equal(sends.length, 0);
+});
+
+// --- Draft edit transitions ---------------------------------------------
+
+test('updateTaskDraft edits the draft and send step, clears the contact', () => {
+  const task = tasks.createTask('Send Raushan a WhatsApp message saying Hi');
+  tasks.updateTask(task.id, {
+    status: 'awaiting_approval',
+    plan: {
+      kind: 'send_whatsapp',
+      steps: [
+        { tool: 'prepare_message', args: { recipient: 'Raushan', purpose: 'say hi' } },
+        { tool: 'send_whatsapp', args: { recipient: 'Raushan', message: 'Hi' } },
+      ],
+    },
+    steps: [
+      { tool: 'prepare_message', args: { recipient: 'Raushan', purpose: 'say hi' }, status: 'completed' },
+      { tool: 'send_whatsapp', args: { recipient: 'Raushan', message: 'Hi' }, status: 'pending' },
+    ],
+    toolResults: {
+      prepare_message: { draft: 'Hi', recipient: 'Raushan', purpose: 'say hi' },
+      whatsapp_contact: { status: 'resolved', name: 'Raushan Kumar', phone: '+15551234567' },
+    },
+  });
+  const updated = tasks.updateTaskDraft(task.id, { recipient: 'Rahul Sharma', message: 'Hello there' });
+  assert.ok(updated);
+  assert.equal(updated.toolResults.prepare_message.draft, 'Hello there');
+  assert.equal(updated.toolResults.prepare_message.recipient, 'Rahul Sharma');
+  assert.equal(updated.toolResults.whatsapp_contact, undefined); // re-resolved before approval
+  assert.equal(updated.plan.steps[1].args.recipient, 'Rahul Sharma');
+  assert.equal(updated.plan.steps[1].args.message, 'Hello there');
+  assert.equal(updated.steps[1].args.recipient, 'Rahul Sharma');
+});
+
+test('updateTaskDraft refuses when the task is not awaiting approval', () => {
+  const task = tasks.createTask('Search the web');
+  assert.equal(tasks.updateTaskDraft(task.id, { recipient: 'Raushan', message: 'Hi' }), null);
+});
+
+test('updateTaskDraft refuses empty recipient or message', () => {
+  const task = tasks.createTask('Send Raushan a WhatsApp message saying Hi');
+  tasks.updateTask(task.id, { status: 'awaiting_approval' });
+  assert.equal(tasks.updateTaskDraft(task.id, { recipient: '', message: 'Hi' }), 'invalid');
+  assert.equal(tasks.updateTaskDraft(task.id, { recipient: 'Raushan', message: '   ' }), 'invalid');
+});
+
+// --- Full approval → send flow (mock client) -----------------------------
+
+test('approval→send flow: pauses with the number, sends once on approval', async () => {
+  whatsapp.__setClientOverride(makeMockClient());
+  const task = tasks.createTask('Send Raushan a WhatsApp message saying Hi');
+  const paused = await executeTask(task.id);
+  assert.equal(paused.status, 'awaiting_approval');
+  // The card shows the resolved number before any decision.
+  assert.equal(paused.toolResults.whatsapp_contact.status, 'resolved');
+  assert.equal(paused.toolResults.whatsapp_contact.phone, '+15551234567');
+  assert.equal(sends.length, 0); // nothing sent before approval
+
+  const approved = tasks.approveTask(task.id);
+  assert.ok(approved);
+  const done = await finishApprovedTask(task.id);
+  assert.equal(done.status, 'completed');
+  assert.equal(done.toolResults.send_whatsapp.status, 'sent');
+  assert.equal(done.toolResults.send_whatsapp.phone, '+15551234567');
+  assert.equal(done.toolResults.send_log.length, 1);
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].message, 'Hi');
+  assert.match(done.summary, /Raushan/);
+});
+
+test('duplicate-send prevention: approving twice or finishing twice never resends', async () => {
+  whatsapp.__setClientOverride(makeMockClient());
+  const task = tasks.createTask('Send Raushan a WhatsApp message saying Hi');
+  await executeTask(task.id);
+  tasks.approveTask(task.id);
+  const done = await finishApprovedTask(task.id);
+  assert.equal(done.status, 'completed');
+  assert.equal(sends.length, 1);
+
+  // The task is completed, so it can no longer be approved at all.
+  assert.equal(tasks.approveTask(task.id), null);
+  // And finishing it again returns the recorded result, not a resend.
+  const again = await finishApprovedTask(task.id);
+  assert.equal(again.status, 'completed');
+  assert.equal(sends.length, 1);
+  assert.equal(again.toolResults.send_log.length, 1);
+});
+
+test('fail fast when WhatsApp is disconnected: no approval card, nothing sent', async () => {
+  whatsapp.__setClientOverride(makeMockClient({ connected: false }));
+  const task = tasks.createTask('Send Raushan a WhatsApp message saying Hi');
+  const result = await executeTask(task.id);
+  assert.equal(result.status, 'failed');
+  assert.match(result.errorMessage, /not connected/);
+  assert.equal(sends.length, 0);
+});
+
+test('ambiguous contact pauses for clarification and bounces back on approve', async () => {
+  whatsapp.__setClientOverride(makeMockClient());
+  const task = tasks.createTask('Tell Rahul I will call him tomorrow');
+  const paused = await executeTask(task.id);
+  assert.equal(paused.status, 'awaiting_approval');
+  assert.equal(paused.toolResults.whatsapp_contact.status, 'ambiguous');
+  assert.equal(paused.toolResults.whatsapp_contact.candidates.length, 2);
+  assert.equal(sends.length, 0);
+
+  // Approving an ambiguous recipient must not send: the task goes
+  // back to awaiting approval with the problem attached.
+  tasks.approveTask(task.id);
+  const bounced = await finishApprovedTask(task.id);
+  assert.equal(bounced.status, 'awaiting_approval');
+  assert.match(bounced.errorMessage, /More than one contact/);
+  assert.equal(sends.length, 0);
+});

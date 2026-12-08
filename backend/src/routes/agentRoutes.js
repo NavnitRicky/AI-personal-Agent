@@ -11,5 +11,6 @@ router.get('/tasks/:id', agentController.getOne);
 router.post('/tasks/:id/cancel', agentController.cancel);
 router.post('/tasks/:id/approve', agentController.approve);
 router.post('/tasks/:id/reject', agentController.reject);
+router.patch('/tasks/:id/draft', agentController.updateDraft);
 
 module.exports = router;

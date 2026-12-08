@@ -151,7 +151,11 @@ function agentPanel(page) {
     //    visible BEFORE any decision. Without a Groq key the draft
     //    cannot be written, so the card must show the failure
     //    honestly instead of an empty approval.
-    await sendChat(page, 'Prepare a message for Raushan and send it to him on WhatsApp');
+    //    (This used to be a WhatsApp instruction; since WhatsApp
+    //    sending exists, that instruction now plans a real send and
+    //    fails fast while WhatsApp is disconnected in this VM — see
+    //    check 6. An email note keeps the draft-only approval path.)
+    await sendChat(page, 'Prepare a note for Raushan and send it by email');
     await page.waitForFunction(() => document.body.innerText.includes('Approval needed'), null, { timeout: 180000 });
     const panel = agentPanel(page);
     const panelText = (await panel.textContent()) || '';
@@ -178,6 +182,23 @@ function agentPanel(page) {
       { timeout: 60000 }
     );
     check('approve: task completes with an honest nothing-sent note', true);
+
+    // 6. WhatsApp send with WhatsApp disconnected fails honestly:
+    //    no approval card (there is nothing to approve — the send
+    //    cannot run), no message sent, and the panel says why.
+    await sendChat(page, 'Send Raushan a WhatsApp message saying Hi');
+    await page.waitForFunction(
+      () => document.body.innerText.includes('WhatsApp is not connected'),
+      null,
+      { timeout: 120000 }
+    );
+    const failedPanelText = (await panel.textContent()) || '';
+    check('whatsapp disconnected: task fails with a clear reason', failedPanelText.includes('Failed'), failedPanelText.slice(0, 300));
+    check(
+      'whatsapp disconnected: no approval card appears for a send that cannot run',
+      !failedPanelText.includes('Approval needed'),
+      failedPanelText.slice(0, 200)
+    );
 
     // Console errors: two are known and environmental in this VM,
     // not regressions — (1) Google Fonts fails to load through the
