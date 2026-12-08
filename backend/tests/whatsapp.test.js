@@ -55,6 +55,15 @@ test.afterEach(() => {
 
 // --- Phone helpers -----------------------------------------------------
 
+test('browserService exports getBrowser — regression: Connect threw "getBrowser is not a function"', () => {
+  // whatsappService.js destructures { getBrowser } from browserService.
+  // The function existed but was missing from module.exports, so every
+  // real Connect click failed. The mock-client tests never called the
+  // real ensurePage(), so they could not catch it — this test does.
+  const { getBrowser } = require('../src/services/browserService');
+  assert.equal(typeof getBrowser, 'function');
+});
+
 test('normalizePhone strips formatting and requires 8-15 digits', () => {
   assert.equal(normalizePhone('+1 (555) 123-4567'), '+15551234567');
   assert.equal(normalizePhone('15551234567'), '+15551234567');

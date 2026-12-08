@@ -329,7 +329,7 @@ async function closeBrowser() {
   browserPromise = null;
 }
 
-module.exports = { openPage, searchWeb, searchAndCollect, closeBrowser, getProxyConfig, rankResults, getLaunchArgs };
+module.exports = { openPage, searchWeb, searchAndCollect, closeBrowser, getProxyConfig, rankResults, getLaunchArgs, getBrowser };
 
 // Chromium's sandbox only needs --no-sandbox when the process runs
 // as root (containers/CI), where the sandbox cannot start at all.
