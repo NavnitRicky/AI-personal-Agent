@@ -39,7 +39,7 @@ const path = require('path');
 const { getBrowser } = require('./browserService');
 
 const WHATSAPP_URL = 'https://web.whatsapp.com';
-const STATE_FILE = path.join(__dirname, '..', 'data', 'whatsapp-state.json');
+const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'whatsapp-state.json');
 const PAGE_TIMEOUT_MS = 30000;
 const OP_TIMEOUT_MS = 30000;
 
@@ -94,6 +94,25 @@ let contextPromise = null;
 let pagePromise = null;
 let opQueue = Promise.resolve();
 let clientOverride = null;
+let browserOverride = null;
+
+// Write the current browser context's session to disk so a QR login
+// survives a backend restart. Best-effort: a failed write just means
+// the user scans again. This is the fix for "I connect, then it
+// disconnects by itself when I give a task": the session used to live
+// only in the in-memory browser context, because the only save paths
+// ran when the page was freshly loaded — after a QR scan the page was
+// already on WhatsApp Web, so the status poll saw "connected" but
+// never wrote the state file, and the next backend restart silently
+// logged the user out.
+async function persistSession() {
+  try {
+    const context = await contextPromise;
+    if (context) await saveState(context);
+  } catch {
+    /* session persistence is best-effort */
+  }
+}
 
 // Serialize WhatsApp operations: one page, one user — a connect and
 // a send must never interleave and click over each other.
@@ -142,7 +161,7 @@ async function ensurePage() {
     contextPromise = null;
   }
   contextPromise = (async () => {
-    const browser = await getBrowser();
+    const browser = browserOverride || (await getBrowser());
     const context = await browser.newContext({
       ignoreHTTPSErrors: process.env.PLAYWRIGHT_IGNORE_HTTPS_ERRORS === '1',
       userAgent:
@@ -371,10 +390,15 @@ const realClient = {
         const page = await ensurePage();
         if (!page.url().startsWith('https://web.whatsapp.com')) {
           const state = await loadWhatsApp(page);
-          if (state === 'connected') await saveState(await contextPromise);
+          if (state === 'connected') await persistSession();
           return { status: state };
         }
-        return { status: await detectState(page) };
+        const state = await detectState(page);
+        // Persist whenever a login is observed, not only on a fresh
+        // load: after a QR scan the page is already here, so this is
+        // the branch that runs — and it used to skip saving entirely.
+        if (state === 'connected') await persistSession();
+        return { status: state };
       } catch (err) {
         return { status: 'unknown', error: err.message.split('\n')[0] };
       }
@@ -423,6 +447,7 @@ const realClient = {
       if (state !== 'connected') {
         return { status: 'uncertain', candidates: [], detail: 'WhatsApp is not connected.' };
       }
+      await persistSession();
       const opened = await openChatByName(page, q);
       if (opened.status === 'ambiguous') return { status: 'ambiguous', candidates: opened.candidates };
       if (opened.status === 'not_found') return { status: 'not_found', candidates: [] };
@@ -447,6 +472,7 @@ const realClient = {
       if (state !== 'connected') {
         throw new Error('WhatsApp is not connected. Connect it in Settings first.');
       }
+      await persistSession();
       const targetPhone = phone ? normalizePhone(phone) : '';
       if (targetPhone) {
         await page.goto(`${WHATSAPP_URL}/send?phone=${targetPhone.replace('+', '')}`, {
@@ -517,5 +543,14 @@ module.exports = {
   },
   __clearClientOverride: () => {
     clientOverride = null;
+  },
+  // Test seam: replace the browser with a fake, then restore. Lets
+  // tests exercise the real client (login persistence) without
+  // launching Chromium.
+  __setBrowserOverride: (browser) => {
+    browserOverride = browser || null;
+  },
+  __clearBrowserOverride: () => {
+    browserOverride = null;
   },
 };

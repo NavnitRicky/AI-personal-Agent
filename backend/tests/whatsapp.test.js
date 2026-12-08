@@ -7,6 +7,8 @@
 // below are fictional 555 numbers, never a real person's number.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const whatsapp = require('../src/services/whatsappService');
 const { matchContacts, normalizePhone, isPhoneLike, scoreName } = whatsapp;
@@ -62,6 +64,49 @@ test('browserService exports getBrowser — regression: Connect threw "getBrowse
   // real ensurePage(), so they could not catch it — this test does.
   const { getBrowser } = require('../src/services/browserService');
   assert.equal(typeof getBrowser, 'function');
+});
+
+test('getStatus persists the session when it observes a login — regression: connect, then auto-disconnect on the next task', async () => {
+  // Real bug: after a QR scan the page was already on WhatsApp Web,
+  // so the status poll took the "already here" branch, saw
+  // "connected", and never wrote the state file. The session lived
+  // only in memory, so the next backend restart silently logged the
+  // user out. A second, related bug: STATE_FILE pointed at
+  // backend/src/data/ instead of backend/data/ (one ".." short), so
+  // the file would not even have been gitignored.
+  const stateFile = path.join(__dirname, '..', 'data', 'whatsapp-state.json');
+  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+  fs.writeFileSync(stateFile, JSON.stringify({ dummy: 'pre-existing file' }));
+  const fakePage = {
+    url: () => 'https://web.whatsapp.com/',
+    isClosed: () => false,
+    // detectState() calls page.evaluate(fn); the fake answers as a
+    // logged-in page would, whatever the function asks.
+    evaluate: async () => ({ qr: false, loggedIn: true }),
+    close: async () => {},
+  };
+  const fakeContext = {
+    newPage: async () => fakePage,
+    // persistSession() calls this — the marker proves the write ran.
+    storageState: async ({ path: outPath }) => {
+      fs.writeFileSync(outPath, JSON.stringify({ marker: 'fake-session' }));
+    },
+    close: async () => {},
+  };
+  const fakeBrowser = { newContext: async () => fakeContext };
+  whatsapp.__setBrowserOverride(fakeBrowser);
+  try {
+    const status = await whatsapp.getStatus();
+    assert.equal(status.status, 'connected');
+    const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    assert.equal(saved.marker, 'fake-session');
+  } finally {
+    // disconnect() closes the fakes and deletes the state file, then
+    // the browser override is cleared so later tests are unaffected.
+    await whatsapp.disconnect();
+    whatsapp.__clearBrowserOverride();
+  }
+  assert.equal(fs.existsSync(stateFile), false);
 });
 
 test('normalizePhone strips formatting and requires 8-15 digits', () => {
