@@ -392,6 +392,32 @@ test('fail fast when WhatsApp is disconnected: no approval card, nothing sent', 
   assert.equal(sends.length, 0);
 });
 
+test('transient unknown status is re-checked once instead of failing — regression: panel showed Connected, task said not connected', async () => {
+  // The status check can briefly read "unknown" (page reloading, slow
+  // render) right after the panel showed Connected. The task must
+  // look once more instead of failing on the first unclear reading.
+  const mock = makeMockClient();
+  let calls = 0;
+  mock.getStatus = async () => (++calls === 1 ? { status: 'unknown' } : { status: 'connected' });
+  whatsapp.__setClientOverride(mock);
+  const task = tasks.createTask('Send Raushan a WhatsApp message saying Hi');
+  const paused = await executeTask(task.id);
+  assert.equal(paused.status, 'awaiting_approval');
+  assert.equal(calls, 2);
+  assert.equal(sends.length, 0);
+});
+
+test('persistent unknown status fails with a distinct message, not "not connected"', async () => {
+  const mock = makeMockClient();
+  mock.getStatus = async () => ({ status: 'unknown' });
+  whatsapp.__setClientOverride(mock);
+  const task = tasks.createTask('Send Raushan a WhatsApp message saying Hi');
+  const result = await executeTask(task.id);
+  assert.equal(result.status, 'failed');
+  assert.match(result.errorMessage, /Could not confirm the WhatsApp connection/);
+  assert.equal(sends.length, 0);
+});
+
 test('ambiguous contact pauses for clarification and bounces back on approve', async () => {
   whatsapp.__setClientOverride(makeMockClient());
   const task = tasks.createTask('Tell Rahul I will call him tomorrow');

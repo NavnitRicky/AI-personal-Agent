@@ -197,8 +197,25 @@ async function resolveSendContact(task, sendStep, toolResults) {
   } catch (err) {
     return { failed: `Could not reach WhatsApp: ${err.message}` };
   }
+  // An "unknown" status is transient (the page reloading, a slow
+  // render) — worth one re-check before telling the user it is not
+  // connected. A genuinely missing connection reports 'disconnected'
+  // or 'awaiting_qr' and fails immediately, with no retry.
+  if (status && status.status === 'unknown') {
+    await new Promise((r) => setTimeout(r, 5000));
+    try {
+      status = await whatsapp.getStatus();
+    } catch (err) {
+      return { failed: `Could not reach WhatsApp: ${err.message}` };
+    }
+  }
   if (!status || status.status !== 'connected') {
-    return { failed: 'WhatsApp is not connected. Connect it in Settings → WhatsApp (scan the QR code with your phone), then send the message again.' };
+    return {
+      failed:
+        status && status.status === 'unknown'
+          ? 'Could not confirm the WhatsApp connection right now — check Settings → WhatsApp, wait for it to show Connected, and try again.'
+          : 'WhatsApp is not connected. Connect it in Settings → WhatsApp (scan the QR code with your phone), then send the message again.',
+    };
   }
   const phoneArg = ((sendStep.args && sendStep.args.phone) || '').trim();
   if (phoneArg) {

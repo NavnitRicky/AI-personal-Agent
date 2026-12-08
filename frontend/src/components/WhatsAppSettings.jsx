@@ -27,6 +27,11 @@ export default function WhatsAppSettings() {
       setError('');
       return s;
     } catch (err) {
+      // Do not keep showing a stale "Connected": if the backend
+      // cannot be reached (e.g. it restarted), the last status is no
+      // longer evidence of anything — clear it so the panel honestly
+      // says Not connected until a poll succeeds again.
+      setStatus(null);
       setError(err.message || 'Could not reach the backend.');
       return null;
     }

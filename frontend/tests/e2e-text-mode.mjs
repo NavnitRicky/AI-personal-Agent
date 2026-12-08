@@ -256,7 +256,16 @@ function agentPanel(page) {
     console.error('E2E ERROR:', err.message);
     results.push({ name: 'e2e script completed without crashing', ok: false });
   } finally {
-    if (browser) await browser.close().catch(() => {});
+    // browser.close() can hang forever when Chromium has already
+    // died (seen twice: the run wedges after the last check with no
+    // browser process left and the summary never prints). Bound it
+    // so the script always exits and reports its checks.
+    if (browser) {
+      await Promise.race([
+        browser.close().catch(() => {}),
+        new Promise((r) => setTimeout(r, 10000)),
+      ]);
+    }
     backend.kill('SIGTERM');
     preview.kill('SIGTERM');
   }
