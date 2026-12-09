@@ -452,7 +452,8 @@ async function finishApprovedTask(taskId) {
       const detail =
         contact.failed ||
         (status === 'ambiguous'
-          ? `More than one contact matches "${recipient}" — edit the recipient to the exact name or phone number, then approve again.`
+          ? (contact.contact?.detail ||
+            `More than one contact matches "${recipient}" — edit the recipient to the exact name or phone number, then approve again.`)
           : status === 'not_found'
             ? `No WhatsApp contact named "${recipient}" was found — edit the recipient or enter their phone number, then approve again.`
             : `Could not confirm a WhatsApp contact for "${recipient}"${contact.contact?.detail ? ` — ${contact.contact.detail}` : ''}. Edit the recipient or enter their phone number, then approve again.`);

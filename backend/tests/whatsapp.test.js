@@ -191,7 +191,7 @@ test('resolveContact finds a contact whose search box appears late — regressio
         if (calls === 1) return { qr: false, loggedIn: true };
         if (calls === 2) return [{ name: 'Raushan Kumar', detail: '+15551234567' }];
         if (calls === 3) return true;
-        if (calls === 4) return 'Raushan Kumar';
+        if (calls === 4) return { titles: ['Raushan Kumar'], fallbackText: 'Raushan Kumar' };
         return 'Raushan Kumar\n+15551234567\n';
       };
     })(),
@@ -573,6 +573,7 @@ test('resolveContact finds NAV by role, waiting for load and results — the rep
   let detectCalls = 0;
   let resultsCalls = 0;
   let roleUsed = false;
+  let realClicked = false;
   const fakePage = {
     url: () => 'https://web.whatsapp.com/',
     isClosed: () => false,
@@ -589,7 +590,12 @@ test('resolveContact finds NAV by role, waiting for load and results — the rep
         resultsCalls += 1;
         return resultsCalls === 1 ? [] : [{ name: 'NAV', detail: '+919876543210' }];
       }
-      if (src.includes('conversation-header')) return 'NAV';
+      if (src.includes('conversation-header')) {
+        // The header's first titled element is the "Contact info"
+        // control, not the name — the live NAV failure. The reader
+        // must skip it and return the actual name.
+        return { titles: ['Contact info', 'NAV'], fallbackText: 'NAV' };
+      }
       if (src.includes('contact-info')) return 'NAV\n+919876543210\n';
       return null;
     },
@@ -621,6 +627,15 @@ test('resolveContact finds NAV by role, waiting for load and results — the rep
     screenshot: async () => {},
     title: async () => 'WhatsApp',
     close: async () => {},
+    // The row click uses a real click on the matched row element.
+    evaluateHandle: async () => ({
+      asElement: () => ({
+        click: async () => {
+          realClicked = true;
+        },
+      }),
+      dispose: async () => {},
+    }),
   };
   const fakeContext = {
     newPage: async () => fakePage,
@@ -633,6 +648,7 @@ test('resolveContact finds NAV by role, waiting for load and results — the rep
   try {
     const resolution = await whatsapp.resolveContact('NAV');
     assert.equal(roleUsed, true); // found by accessibility role, not CSS
+    assert.equal(realClicked, true); // real click on the row, not a synthetic event
     assert.ok(detectCalls >= 2); // waited for WhatsApp to finish loading
     assert.ok(resultsCalls >= 2); // waited for search results to appear
     assert.equal(resolution.status, 'resolved');
@@ -715,22 +731,110 @@ test('missing search box saves diagnostics and names the real reason — never "
 });
 
 test('verifyOpenChat fails only on a definite wrong conversation', async () => {
-  const pageFor = (headerName) => ({
-    evaluate: async () => headerName,
+  const pageFor = (titles, fallbackText = '') => ({
+    evaluate: async () => ({ titles, fallbackText }),
   });
   // Exact match passes and returns the open name.
-  assert.equal(await whatsapp.verifyOpenChat(pageFor('NAV'), { name: 'NAV' }), 'NAV');
+  assert.equal(await whatsapp.verifyOpenChat(pageFor(['NAV'], 'NAV'), { name: 'NAV' }), 'NAV');
   // A different conversation fails instead of sending to the wrong person.
-  await assert.rejects(whatsapp.verifyOpenChat(pageFor('Rahul'), { name: 'NAV' }), /wrong conversation/);
+  await assert.rejects(whatsapp.verifyOpenChat(pageFor(['Rahul'], 'Rahul'), { name: 'NAV' }), /wrong conversation/);
   // An unreadable header passes — markup drift must not block a send.
-  assert.equal(await whatsapp.verifyOpenChat(pageFor(null), { name: 'NAV' }), null);
+  assert.equal(await whatsapp.verifyOpenChat({ evaluate: async () => null }, { name: 'NAV' }), null);
   // Phone path: matching digits pass, different digits fail.
   assert.equal(
-    await whatsapp.verifyOpenChat(pageFor('+919876543210'), { phone: '+919876543210' }),
+    await whatsapp.verifyOpenChat(pageFor(['+919876543210']), { phone: '+919876543210' }),
     '+919876543210'
   );
   await assert.rejects(
-    whatsapp.verifyOpenChat(pageFor('+911111111111'), { phone: '+919876543210' }),
+    whatsapp.verifyOpenChat(pageFor(['+911111111111']), { phone: '+919876543210' }),
     /wrong conversation/
   );
+});
+
+test('pickHeaderName skips the "Contact info" control — the live NAV failure', () => {
+  // The conversation header's first titled element is the control
+  // that opens the contact-info drawer; the name comes after it.
+  assert.equal(
+    whatsapp.pickHeaderName(['Contact info', 'Abhinav Bhaiya Prayagraj 4th Year'], ''),
+    'Abhinav Bhaiya Prayagraj 4th Year'
+  );
+  assert.equal(whatsapp.pickHeaderName(['Contact info'], 'NAV'), 'NAV');
+  assert.equal(whatsapp.pickHeaderName([], ''), null);
+  assert.equal(whatsapp.pickHeaderName(['Group info', 'Family'], ''), 'Family');
+});
+
+test('matchContacts treats a substring as a possible match, never an auto-send — the live NAV failure', () => {
+  // "Nav" inside "Abhinav Bhaiya Prayagraj 4th Year" scored 55
+  // (includes) and auto-resolved because it was the only candidate.
+  // That sent the task toward the wrong person. A substring match
+  // must pause as ambiguous with the full name shown, so the user
+  // confirms it instead.
+  const r = matchContacts('Nav', [{ name: 'Abhinav Bhaiya Prayagraj 4th Year', detail: '+919876543210' }]);
+  assert.equal(r.status, 'ambiguous');
+  assert.deepEqual(r.candidates, ['Abhinav Bhaiya Prayagraj 4th Year']);
+  assert.match(r.detail, /only partly matches "Abhinav Bhaiya Prayagraj 4th Year"/);
+  // The same substring rule applies to a last-name-only query.
+  const last = matchContacts('Bhoj', [{ name: 'Sudh Bhoj', detail: '+919876543210' }]);
+  assert.equal(last.status, 'ambiguous');
+  // Strong matches still resolve: exact name, first name, starts-with.
+  assert.equal(matchContacts('NAV', [{ name: 'NAV', detail: '' }]).status, 'resolved');
+  assert.equal(matchContacts('Raushan', [{ name: 'Raushan Kumar', detail: '' }]).status, 'resolved');
+  assert.equal(matchContacts('Rah', [{ name: 'Rahul Sharma', detail: '' }]).status, 'resolved');
+});
+
+test('the reported Nav task pauses on the partial match, then sends after the full name is confirmed', async () => {
+  // The exact live scenario: "Send a message to Nav through
+  // WhatsApp. The message is: Hi, how are you?" — "Nav" only partly
+  // matches "Abhinav Bhaiya Prayagraj 4th Year". Nothing may be
+  // sent until the user confirms the full name.
+  const mock = {
+    async getStatus() {
+      return { status: 'connected' };
+    },
+    async resolveContact(query) {
+      const q = (query || '').trim();
+      if (q === 'Nav') {
+        return {
+          status: 'ambiguous',
+          candidates: ['Abhinav Bhaiya Prayagraj 4th Year'],
+          detail:
+            '"Nav" only partly matches "Abhinav Bhaiya Prayagraj 4th Year". If that is the right person, edit the recipient to the full name "Abhinav Bhaiya Prayagraj 4th Year" and approve again.',
+        };
+      }
+      if (q === 'Abhinav Bhaiya Prayagraj 4th Year') {
+        return { status: 'resolved', name: 'Abhinav Bhaiya Prayagraj 4th Year', phone: '+919876543210', candidates: [] };
+      }
+      return { status: 'not_found', candidates: [] };
+    },
+    async sendMessage({ name, phone, message }) {
+      sends.push({ name, phone, message });
+      return { status: 'sent', to: name, phone, sentAt: new Date().toISOString(), detail: 'Mock sent.' };
+    },
+  };
+  whatsapp.__setClientOverride(mock);
+  const task = tasks.createTask('Send a message to Nav through WhatsApp. The message is: Hi, how are you?');
+  const paused = await executeTask(task.id);
+  assert.equal(paused.status, 'awaiting_approval');
+  assert.equal(paused.toolResults.whatsapp_contact.status, 'ambiguous');
+  assert.deepEqual(paused.toolResults.whatsapp_contact.candidates, ['Abhinav Bhaiya Prayagraj 4th Year']);
+  assert.equal(sends.length, 0);
+
+  // Approving the partial match must not send: it bounces back
+  // with the partial-match explanation attached.
+  tasks.approveTask(task.id);
+  const bounced = await finishApprovedTask(task.id);
+  assert.equal(bounced.status, 'awaiting_approval');
+  assert.match(bounced.errorMessage, /only partly matches "Abhinav Bhaiya Prayagraj 4th Year"/);
+  assert.equal(sends.length, 0);
+
+  // Confirming the full name resolves exactly and the send goes
+  // through with the exact message. (The draft edit sends both
+  // fields, as the approval card's edit form does.)
+  tasks.updateTaskDraft(task.id, { recipient: 'Abhinav Bhaiya Prayagraj 4th Year', message: 'Hi, how are you?' });
+  tasks.approveTask(task.id);
+  const done = await finishApprovedTask(task.id);
+  assert.equal(done.status, 'completed');
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].name, 'Abhinav Bhaiya Prayagraj 4th Year');
+  assert.equal(sends[0].message, 'Hi, how are you?');
 });

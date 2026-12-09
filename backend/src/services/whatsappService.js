@@ -81,11 +81,32 @@ function matchContacts(query, candidates) {
     .filter((c) => c.name && c.score >= 50)
     .sort((a, b) => b.score - a.score);
   if (!list.length) return { status: 'not_found', candidates: [] };
-  if (list.length === 1) return { status: 'resolved', name: list[0].name, phone: null, candidates: list };
-  if (list[0].score > list[1].score) {
-    return { status: 'resolved', name: list[0].name, phone: null, candidates: list };
+  const best = list[0];
+  const second = list[1];
+  // Auto-resolve only on a strong match: the exact name, the first
+  // name, or the name starting with the query (score >= 80), with a
+  // clear margin over the runner-up. A substring match ("Nav"
+  // inside "Abhinav Bhaiya Prayagraj 4th Year", score 55) is only a
+  // POSSIBLE match — never auto-send to it. It pauses as ambiguous
+  // with the full name shown, so the user can confirm it by editing
+  // the recipient to the exact name.
+  const STRONG = 80;
+  // An exact name wins outright — unless another contact has the
+  // identical name (then it is genuinely ambiguous).
+  if (best.score === 100 && (!second || second.score < 100)) {
+    return { status: 'resolved', name: best.name, phone: null, candidates: list };
   }
-  return { status: 'ambiguous', candidates: list.slice(0, 5) };
+  if (best.score >= STRONG && (!second || best.score - second.score >= 20)) {
+    return { status: 'resolved', name: best.name, phone: null, candidates: list };
+  }
+  if (best.score < STRONG) {
+    return {
+      status: 'ambiguous',
+      candidates: list.slice(0, 5).map((c) => c.name),
+      detail: `"${query}" only partly matches "${best.name}". If that is the right person, edit the recipient to the full name "${best.name}" and approve again.`,
+    };
+  }
+  return { status: 'ambiguous', candidates: list.slice(0, 5).map((c) => c.name) };
 }
 
 // --- Browser plumbing (private) ---
@@ -165,17 +186,17 @@ function deleteStateFile() {
 
 const DIAG_DIR = path.join(__dirname, '..', '..', 'data', 'whatsapp-diagnostics');
 
-// On a search-box failure, save what the page actually looked like
+// On a selection failure, save what the page actually looked like
 // so the next diagnosis is evidence, not guesswork: a screenshot
 // plus a JSON summary (URL, auth state, editable fields, chat-list
-// presence). Kept to the latest 5 pairs; never committed (under
-// backend/data/). Returns the file paths, or nulls on failure.
-async function captureSearchDiagnostics(page) {
+// presence). Kept to the latest 5 pairs per kind; never committed
+// (under backend/data/). Returns the file paths, or nulls on failure.
+async function captureDiagnostics(page, kind = 'search-box') {
   try {
     fs.mkdirSync(DIAG_DIR, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const pngPath = path.join(DIAG_DIR, `search-box-${stamp}.png`);
-    const jsonPath = path.join(DIAG_DIR, `search-box-${stamp}.json`);
+    const pngPath = path.join(DIAG_DIR, `${kind}-${stamp}.png`);
+    const jsonPath = path.join(DIAG_DIR, `${kind}-${stamp}.json`);
     await page.screenshot({ path: pngPath }).catch(() => {});
     const summary = await page
       .evaluate(() => {
@@ -201,8 +222,8 @@ async function captureSearchDiagnostics(page) {
     }
     summary.at = new Date().toISOString();
     fs.writeFileSync(jsonPath, JSON.stringify(summary, null, 2));
-    // Keep only the latest 5 diagnostic pairs.
-    const files = fs.readdirSync(DIAG_DIR).filter((f) => f.startsWith('search-box-')).sort();
+    // Keep only the latest 5 diagnostic pairs per kind.
+    const files = fs.readdirSync(DIAG_DIR).filter((f) => f.startsWith(`${kind}-`)).sort();
     while (files.length > 10) {
       try {
         fs.unlinkSync(path.join(DIAG_DIR, files.shift()));
@@ -467,7 +488,7 @@ async function openChatByName(page, name) {
     // diagnosis is evidence, not guesswork, and report the real
     // state (connected means the session is fine and this is a
     // markup/timing problem, not an authentication one).
-    const diag = await captureSearchDiagnostics(page);
+    const diag = await captureDiagnostics(page, 'search-box');
     const state = (diag.summary && diag.summary.state) || 'unknown';
     throw new Error(
       `Could not find the WhatsApp search box (WhatsApp state: ${state}). ` +
@@ -480,8 +501,42 @@ async function openChatByName(page, name) {
   const results = await waitForSearchResults(page);
   const matched = matchContacts(name, results);
   if (matched.status !== 'resolved') return matched;
-  // Click the exact row for the resolved contact.
-  const clicked = await page
+  // Click the exact row for the resolved contact: a real click on
+  // the row element itself (a supported interaction, with
+  // Playwright's actionability checks), never a header control such
+  // as "Contact info". Falls back to a dispatched click when the
+  // handle API is unavailable.
+  const clicked = await clickSearchRow(page, matched.name);
+  if (!clicked) return { status: 'uncertain', detail: 'Found the contact but could not open the chat.' };
+  await page.waitForTimeout(1500);
+  return { ...matched, opened: true };
+}
+
+// Click the search-result row whose name exactly equals the target.
+async function clickSearchRow(page, targetName) {
+  try {
+    if (typeof page.evaluateHandle === 'function') {
+      const handle = await page.evaluateHandle((target) => {
+        const rows = [...document.querySelectorAll('div[role="listitem"], div[data-testid="cell-frame-container"]')];
+        return (
+          rows.find((r) => {
+            const t = r.querySelector('span[title]');
+            return t && t.getAttribute('title').trim().toLowerCase() === target.toLowerCase();
+          }) || null
+        );
+      }, targetName);
+      const el = handle && typeof handle.asElement === 'function' ? handle.asElement() : null;
+      if (el) {
+        await el.click({ timeout: 5000 });
+        if (typeof handle.dispose === 'function') await handle.dispose().catch(() => {});
+        return true;
+      }
+      if (handle && typeof handle.dispose === 'function') await handle.dispose().catch(() => {});
+    }
+  } catch {
+    /* fall through to the dispatched click */
+  }
+  return page
     .evaluate((target) => {
       const rows = [...document.querySelectorAll('div[role="listitem"], div[data-testid="cell-frame-container"]')];
       const row = rows.find((r) => {
@@ -491,11 +546,33 @@ async function openChatByName(page, name) {
       if (!row) return false;
       row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       return true;
-    }, matched.name)
+    }, targetName)
     .catch(() => false);
-  if (!clicked) return { status: 'uncertain', detail: 'Found the contact but could not open the chat.' };
-  await page.waitForTimeout(1500);
-  return { ...matched, opened: true };
+}
+
+// Labels of header controls that are NOT the contact's name. In
+// current WhatsApp Web the conversation header's clickable area
+// carries title="Contact info" (the control that opens the
+// contact-info drawer) — taking the first [title] element in the
+// header therefore reads "Contact info" instead of the name, which
+// is exactly the live failure reported for NAV. Exported for tests.
+const HEADER_CONTROL_LABELS = new Set([
+  'contact info',
+  'group info',
+  'community info',
+  'search',
+  'video call',
+  'voice call',
+  'call',
+  'more options',
+  'menu',
+]);
+function pickHeaderName(titles, fallbackText) {
+  for (const t of titles || []) {
+    const name = (t || '').trim();
+    if (name && !HEADER_CONTROL_LABELS.has(name.toLowerCase())) return name;
+  }
+  return (fallbackText || '').trim() || null;
 }
 
 // Read the open conversation's title from its header. Returns the
@@ -507,10 +584,11 @@ async function readOpenChatName(page) {
       const header =
         document.querySelector('[data-testid="conversation-header"]') || document.querySelector('#main header');
       if (!header) return null;
-      const titled = header.querySelector('span[title]') || header.querySelector('[title]');
-      const name = (titled?.getAttribute('title') || titled?.textContent || '').trim();
-      return name || null;
+      const titles = [...header.querySelectorAll('[title]')].map((el) => el.getAttribute('title'));
+      const named = header.querySelector('span[dir="auto"]');
+      return { titles, fallbackText: named?.textContent || '' };
     })
+    .then((found) => (found ? pickHeaderName(found.titles, found.fallbackText) : null))
     .catch(() => null);
 }
 
@@ -536,6 +614,19 @@ async function verifyOpenChat(page, expected) {
     }
   }
   return open;
+}
+
+// Verify the open conversation; on a definite mismatch, save a
+// screenshot + page summary first, so the failure shows what
+// actually opened instead of only naming it.
+async function verifyOpenChatOrDiagnose(page, expected) {
+  try {
+    return await verifyOpenChat(page, expected);
+  } catch (err) {
+    const diag = await captureDiagnostics(page, 'wrong-chat');
+    if (diag.jsonPath) err.message += ` Diagnostics saved to ${diag.jsonPath}.`;
+    throw err;
+  }
 }
 
 // Read the phone number from the open chat's contact-info panel.
@@ -679,7 +770,7 @@ const realClient = {
       if (opened.status === 'uncertain') return { status: 'uncertain', candidates: [], detail: opened.detail };
       // Confirm the chat that opened is the contact we matched —
       // its phone number must come from the right conversation.
-      await verifyOpenChat(page, { name: opened.name });
+      await verifyOpenChatOrDiagnose(page, { name: opened.name });
       const phone = await readPhoneFromChat(page);
       return {
         status: phone ? 'resolved' : 'uncertain',
@@ -710,7 +801,7 @@ const realClient = {
         if ((await waitForConnected(page)) !== 'connected') {
           throw new Error('Could not open WhatsApp — the number may not be on WhatsApp.');
         }
-        await verifyOpenChat(page, { phone: targetPhone });
+        await verifyOpenChatOrDiagnose(page, { phone: targetPhone });
       } else {
         if (!name) throw new Error('No recipient given for the WhatsApp message.');
         const opened = await openChatByName(page, name);
@@ -724,7 +815,7 @@ const realClient = {
         // Last gate before typing: the open conversation must be the
         // one we meant. A definite mismatch fails instead of sending
         // to the wrong person.
-        await verifyOpenChat(page, { name: opened.name });
+        await verifyOpenChatOrDiagnose(page, { name: opened.name });
       }
       await typeAndSend(page, text);
       await page.waitForTimeout(2500);
@@ -771,6 +862,7 @@ module.exports = {
   scoreName,
   verifyOpenChat,
   readOpenChatName,
+  pickHeaderName,
   // Test seam: replace the whole provider with a mock, then restore.
   __setClientOverride: (mock) => {
     clientOverride = mock || null;
