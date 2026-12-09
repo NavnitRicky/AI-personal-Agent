@@ -274,6 +274,21 @@ async function findInPage(page, selectors) {
       /* try the next selector */
     }
   }
+  // Nothing matched yet — the page may still be rendering (this is
+  // the "the contact is there but the lookup failed" case: the state
+  // check already saw the chat list, but the search box had not
+  // appeared at the exact moment the lookup ran). locator.count()
+  // does not wait, so give the page one short pause and look once
+  // more instead of failing on a transient render.
+  await page.waitForTimeout(3000).catch(() => {});
+  for (const sel of selectors) {
+    const loc = page.locator(sel).first();
+    try {
+      if (await loc.count()) return loc;
+    } catch {
+      /* try the next selector */
+    }
+  }
   return null;
 }
 
@@ -281,6 +296,11 @@ const SEARCH_BOX_SELECTORS = [
   'div[contenteditable="true"][data-tab="3"]',
   'div[aria-label="Search input"]',
   '#pane-main div[contenteditable="true"]',
+  // Fallbacks for WhatsApp Web markup drift: the search container
+  // and the left-pane container, scoped so they can never match the
+  // message box (which lives in #main, not in the side pane).
+  'div[data-testid="chat-list-search"] div[contenteditable="true"]',
+  '#side div[contenteditable="true"]',
 ];
 const MESSAGE_BOX_SELECTORS = [
   'div[contenteditable="true"][data-tab="10"]',

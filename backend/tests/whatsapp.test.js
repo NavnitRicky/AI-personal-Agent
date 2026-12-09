@@ -165,6 +165,74 @@ test('persistSession throttles repeat writes — regression: every 3s poll rewro
   assert.equal(fs.existsSync(stateFile), false);
 });
 
+test('resolveContact finds a contact whose search box appears late — regression: "contact is there but lookup failed"', async () => {
+  // Live failure reported 2026-12-09: the task got past the
+  // connection check (WhatsApp WAS connected) and failed with
+  // 'Could not look up "Nav" on WhatsApp: Could not find the
+  // WhatsApp search box.' The chat list was visible, but the search
+  // box had not rendered at the exact moment the lookup ran — and
+  // findInPage checked once with locator.count(), which does not
+  // wait. The fake page below renders the search box only after the
+  // first pause, the way a slow WhatsApp Web load does; the lookup
+  // must wait and find it instead of failing.
+  const stateFile = path.join(__dirname, '..', 'data', 'whatsapp-state.json');
+  let searchReady = false;
+  let sawEmptyFirstPass = false;
+  const fakePage = {
+    url: () => 'https://web.whatsapp.com/',
+    isClosed: () => false,
+    // evaluate() answers in call order: detectState, search results,
+    // row click, contact-info panel text.
+    evaluate: (() => {
+      let calls = 0;
+      return async () => {
+        calls += 1;
+        if (calls === 1) return { qr: false, loggedIn: true };
+        if (calls === 2) return [{ name: 'Raushan Kumar', detail: '+15551234567' }];
+        if (calls === 3) return true;
+        return 'Raushan Kumar\n+15551234567\n';
+      };
+    })(),
+    locator: () => ({
+      first: () => ({
+        count: async () => {
+          if (!searchReady) {
+            sawEmptyFirstPass = true;
+            return 0;
+          }
+          return 1;
+        },
+        click: async () => {},
+      }),
+    }),
+    keyboard: { type: async () => {}, press: async () => {} },
+    // The render finishes during the first pause findInPage takes.
+    waitForTimeout: async () => {
+      searchReady = true;
+    },
+    close: async () => {},
+  };
+  const fakeContext = {
+    newPage: async () => fakePage,
+    storageState: async ({ path: outPath }) => {
+      fs.writeFileSync(outPath, JSON.stringify({ marker: 'fake-session' }));
+    },
+    close: async () => {},
+  };
+  whatsapp.__setBrowserOverride({ newContext: async () => fakeContext });
+  try {
+    const resolution = await whatsapp.resolveContact('Raushan');
+    assert.equal(sawEmptyFirstPass, true); // the retry path was exercised
+    assert.equal(resolution.status, 'resolved');
+    assert.equal(resolution.name, 'Raushan Kumar');
+    assert.equal(resolution.phone, '+15551234567');
+  } finally {
+    await whatsapp.disconnect();
+    whatsapp.__clearBrowserOverride();
+  }
+  assert.equal(fs.existsSync(stateFile), false);
+});
+
 test('normalizePhone strips formatting and requires 8-15 digits', () => {
   assert.equal(normalizePhone('+1 (555) 123-4567'), '+15551234567');
   assert.equal(normalizePhone('15551234567'), '+15551234567');
