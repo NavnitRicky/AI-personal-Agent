@@ -105,10 +105,26 @@ let browserOverride = null;
 // already on WhatsApp Web, so the status poll saw "connected" but
 // never wrote the state file, and the next backend restart silently
 // logged the user out.
+//
+// Throttled to at most once a minute: the status poll runs every 3s
+// while the panel is open, and rewriting the file on every poll was
+// itself the second half of the auto-disconnect loop — each write
+// used to trip the file watcher (nodemon) and restart the backend,
+// which destroyed the in-memory session. backend/nodemon.json now
+// ignores data/, and this throttle keeps the write churn down even
+// for any other watcher. The first save after a fresh login always
+// runs (no recent save); a disconnect resets the timer so a
+// re-scan saves immediately.
+let lastPersistAt = 0;
+const PERSIST_MIN_INTERVAL_MS = 60000;
 async function persistSession() {
+  if (Date.now() - lastPersistAt < PERSIST_MIN_INTERVAL_MS) return;
   try {
     const context = await contextPromise;
-    if (context) await saveState(context);
+    if (context) {
+      await saveState(context);
+      lastPersistAt = Date.now();
+    }
   } catch {
     /* session persistence is best-effort */
   }
@@ -431,6 +447,9 @@ const realClient = {
     return serialize(async () => {
       await closePage();
       deleteStateFile();
+      // A re-scan right after a disconnect must save immediately,
+      // not wait out the persist throttle from the old session.
+      lastPersistAt = 0;
       return { status: 'disconnected' };
     });
   },
@@ -546,11 +565,14 @@ module.exports = {
   },
   // Test seam: replace the browser with a fake, then restore. Lets
   // tests exercise the real client (login persistence) without
-  // launching Chromium.
+  // launching Chromium. Swapping the browser also resets the persist
+  // throttle, so each test's first connected observation saves.
   __setBrowserOverride: (browser) => {
     browserOverride = browser || null;
+    lastPersistAt = 0;
   },
   __clearBrowserOverride: () => {
     browserOverride = null;
+    lastPersistAt = 0;
   },
 };

@@ -100,6 +100,11 @@ export default function WhatsAppSettings() {
 
   const connected = status?.status === 'connected';
   const awaitingQr = status?.status === 'awaiting_qr';
+  // 'unknown' means the page is still loading or WhatsApp Web has
+  // not answered yet — that is "checking", not "not connected".
+  // Showing "Not connected" for it is what made a slow load look
+  // like an auto-disconnect.
+  const unknown = status?.status === 'unknown';
 
   return (
     <div className="space-y-3">
@@ -112,7 +117,9 @@ export default function WhatsAppSettings() {
               ? 'Connected — the agent can send WhatsApp messages after your approval.'
               : awaitingQr
                 ? 'Scan the QR code below with your phone to connect.'
-                : 'Not connected. Connect to let the agent send WhatsApp messages (always after your approval).'}
+                : unknown
+                  ? 'Checking connection — WhatsApp Web is still loading. Wait a few seconds.'
+                  : 'Not connected. Connect to let the agent send WhatsApp messages (always after your approval).'}
           </p>
           {status?.phone && <p className="text-sm text-text-2">Linked number: {status.phone}</p>}
           {error && <p className="mt-1 text-sm text-red-400">{error}</p>}

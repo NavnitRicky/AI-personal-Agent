@@ -109,6 +109,62 @@ test('getStatus persists the session when it observes a login — regression: co
   assert.equal(fs.existsSync(stateFile), false);
 });
 
+test('nodemon ignores backend/data — regression: connect, then auto-disconnect after a few seconds', () => {
+  // Root cause, proven in the VM: the backend runs under nodemon
+  // (`npm run dev`), which by default watches *.json under backend/
+  // — and the app rewrites backend/data/whatsapp-state.json on every
+  // connected status poll (every 3s while the panel is open) plus
+  // backend/data/history.json on every chat message. Each write
+  // restarted the backend and destroyed the in-memory browser
+  // session, so the connection dropped seconds after the QR scan.
+  // Writing a probe .json into backend/data/ reproduced the restart;
+  // with this config the same write must not restart it.
+  const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'nodemon.json'), 'utf8'));
+  const watchesData = (cfg.watch || []).some((w) => /data/.test(w));
+  const ignoresData = (cfg.ignore || []).some((w) => /data/.test(w));
+  assert.equal(watchesData, false);
+  assert.equal(ignoresData, true);
+});
+
+test('persistSession throttles repeat writes — regression: every 3s poll rewrote the state file', async () => {
+  // The status poll runs every 3s while the panel is open; rewriting
+  // the session file on every poll was the write churn that tripped
+  // the file watcher and restarted the backend. The first connected
+  // observation still saves immediately; a second one a moment later
+  // must not rewrite.
+  const stateFile = path.join(__dirname, '..', 'data', 'whatsapp-state.json');
+  // A state file must exist first: with no page and no saved session,
+  // getStatus() answers 'disconnected' without launching a browser.
+  // (In the real flow the page already exists — Connect created it.)
+  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+  fs.writeFileSync(stateFile, JSON.stringify({ dummy: 'pre-existing file' }));
+  let writes = 0;
+  const fakePage = {
+    url: () => 'https://web.whatsapp.com/',
+    isClosed: () => false,
+    evaluate: async () => ({ qr: false, loggedIn: true }),
+    close: async () => {},
+  };
+  const fakeContext = {
+    newPage: async () => fakePage,
+    storageState: async ({ path: outPath }) => {
+      writes += 1;
+      fs.writeFileSync(outPath, JSON.stringify({ marker: 'fake-session' }));
+    },
+    close: async () => {},
+  };
+  whatsapp.__setBrowserOverride({ newContext: async () => fakeContext });
+  try {
+    assert.equal((await whatsapp.getStatus()).status, 'connected');
+    assert.equal((await whatsapp.getStatus()).status, 'connected');
+    assert.equal(writes, 1);
+  } finally {
+    await whatsapp.disconnect();
+    whatsapp.__clearBrowserOverride();
+  }
+  assert.equal(fs.existsSync(stateFile), false);
+});
+
 test('normalizePhone strips formatting and requires 8-15 digits', () => {
   assert.equal(normalizePhone('+1 (555) 123-4567'), '+15551234567');
   assert.equal(normalizePhone('15551234567'), '+15551234567');

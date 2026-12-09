@@ -25,6 +25,8 @@ The agent can send a real WhatsApp message — but only after you approve the ex
 
 To disconnect, use **Disconnect** in the same panel. That forgets the session on this machine (and also unlinks the browser session from the phone's Linked Devices list — check there if the phone still shows it).
 
+**Staying connected — the auto-disconnect fix.** The backend runs under nodemon (`npm run dev`), which used to watch `backend/data/` — and the app rewrites `backend/data/whatsapp-state.json` on every connected status poll plus `backend/data/history.json` on every chat message. Each write restarted the backend and destroyed the in-memory WhatsApp session, so the connection dropped seconds after the QR scan. Two changes fix it: `backend/nodemon.json` now watches only `src/` and ignores `data/`, and the session file is rewritten at most once a minute instead of on every 3-second poll. Leave `npm run dev` running; a code change still restarts the backend, and the saved session restores on the next status check without a new QR scan.
+
 ## What is used
 
 - **WhatsApp Web** through the existing Playwright Chromium — no second browser, no new dependency. The provider lives in `backend/src/services/whatsappService.js` behind a small interface (`getStatus`, `startLogin`, `getQr`, `disconnect`, `resolveContact`, `sendMessage`), so a Business API provider could replace it later without touching the agent, executor or UI.
