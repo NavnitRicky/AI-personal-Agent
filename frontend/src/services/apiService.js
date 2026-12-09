@@ -172,16 +172,25 @@ export async function rejectAgentTask(id) {
   return data.task;
 }
 
-// Edit the recipient/message of a task that is waiting for approval.
-// The backend re-resolves the contact, so the card shows the fresh
-// number (or the problem) before the edited version is approved.
-export async function updateAgentTaskDraft(id, { recipient, message }) {
+// Edit the recipient/message (and subject, for email) of a task that
+// is waiting for approval. The backend re-validates the recipient,
+// so the card shows the fresh number/address (or the problem) before
+// the edited version is approved.
+export async function updateAgentTaskDraft(id, { recipient, message, subject }) {
   const data = await apiFetch(`${API_URL}/api/agent/tasks/${id}/draft`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ recipient, message }),
+    body: JSON.stringify({ recipient, message, subject }),
   });
   return data.task;
+}
+
+// Email — connection status for Settings → Email. The backend holds
+// the account credentials; the frontend only shows whether sending
+// is configured and as which account.
+export async function getEmailStatus() {
+  const data = await apiFetch(`${API_URL}/api/email/status`);
+  return data;
 }
 
 // WhatsApp — connection management for Settings → WhatsApp. The

@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bot,
   Brain,
+  Mail,
   MessageCircle,
   MessageSquareText,
   Mic,
@@ -16,6 +17,7 @@ import {
 import AgentTaskHistory from './AgentTaskHistory.jsx';
 import MemoryManager from './MemoryManager.jsx';
 import WhatsAppSettings from './WhatsAppSettings.jsx';
+import EmailSettings from './EmailSettings.jsx';
 
 // Settings — every control here does something real. Nothing is a
 // placeholder: theme flips the app, voice settings feed the browser
@@ -266,6 +268,14 @@ export default function SettingsPanel({
                   your approval on the task card, never on its own. Scan the QR code with your phone.
                 </p>
                 <WhatsAppSettings />
+              </Section>
+
+              <Section icon={Mail} title="Email">
+                <p className="text-xs leading-relaxed text-text-3">
+                  Connect an email account so the agent can send emails for you — always after your
+                  approval on the task card, never on its own.
+                </p>
+                <EmailSettings />
               </Section>
 
               <Section icon={Shield} title="Privacy & security">

@@ -208,23 +208,41 @@ function approveTask(id) {
 // re-resolved before approval, so the user always approves the
 // edited version, never the pre-edit one. Returns the updated task,
 // or null when the task is not awaiting approval.
-function updateTaskDraft(id, { recipient, message }) {
+function updateTaskDraft(id, { recipient, message, subject }) {
   const task = tasks.get(id);
   if (!task || task.status !== 'awaiting_approval') return null;
   const cleanRecipient = typeof recipient === 'string' ? recipient.trim() : '';
   const cleanMessage = typeof message === 'string' ? message.trim() : '';
   if (!cleanRecipient || !cleanMessage) return 'invalid';
+  const hasEmailStep = (task.plan?.steps || []).some((s) => s.tool === 'send_email');
+  // A subject is only meaningful for email tasks. When the caller
+  // supplies one it must be non-empty; when omitted, the existing
+  // subject is kept.
+  const subjectSupplied = subject !== undefined;
+  const cleanSubject = typeof subject === 'string' ? subject.trim() : '';
+  if (hasEmailStep && subjectSupplied && !cleanSubject) return 'invalid';
   const toolResults = { ...(task.toolResults || {}) };
   toolResults.prepare_message = {
     ...(toolResults.prepare_message || {}),
     draft: cleanMessage,
     recipient: cleanRecipient,
+    ...(cleanSubject ? { subject: cleanSubject } : {}),
   };
   delete toolResults.whatsapp_contact;
+  delete toolResults.email_contact;
   const syncSteps = (list) =>
-    (list || []).map((s) =>
-      s.tool === 'send_whatsapp' ? { ...s, args: { ...(s.args || {}), recipient: cleanRecipient, message: cleanMessage } } : s
-    );
+    (list || []).map((s) => {
+      if (s.tool === 'send_whatsapp') {
+        return { ...s, args: { ...(s.args || {}), recipient: cleanRecipient, message: cleanMessage } };
+      }
+      if (s.tool === 'send_email') {
+        return {
+          ...s,
+          args: { ...(s.args || {}), recipient: cleanRecipient, message: cleanMessage, ...(cleanSubject ? { subject: cleanSubject } : {}) },
+        };
+      }
+      return s;
+    });
   const plan = task.plan ? { ...task.plan, steps: syncSteps(task.plan.steps) } : task.plan;
   return updateTask(id, { toolResults, steps: syncSteps(task.steps), plan });
 }

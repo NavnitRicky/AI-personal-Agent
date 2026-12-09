@@ -163,7 +163,7 @@ test('extractUrls finds http(s) links', () => {
 });
 
 // --- Tool registry ---
-test('tool registry lists the Stage 4 tools, all read-only except send_whatsapp', () => {
+test('tool registry lists the Stage 4 tools, all read-only except the two send tools', () => {
   const names = listTools().map((t) => t.name).sort();
   assert.deepEqual(names, [
     'browser_extract',
@@ -171,15 +171,19 @@ test('tool registry lists the Stage 4 tools, all read-only except send_whatsapp'
     'browser_search',
     'prepare_message',
     'resolve_whatsapp_contact',
+    'send_email',
     'send_whatsapp',
     'summarize_results',
     'web_search',
   ]);
-  // Every tool is read-only except send_whatsapp, which is the one
-  // action that changes the world — and it only ever runs after
-  // explicit approval.
-  assert.ok(listTools().filter((t) => t.name !== 'send_whatsapp').every((t) => t.readOnly === true));
-  assert.equal(listTools().find((t) => t.name === 'send_whatsapp').readOnly, false);
+  // Every tool is read-only except send_whatsapp and send_email,
+  // the two actions that change the world — and they only ever run
+  // after explicit approval.
+  const gated = ['send_email', 'send_whatsapp'];
+  assert.ok(listTools().filter((t) => !gated.includes(t.name)).every((t) => t.readOnly === true));
+  for (const name of gated) {
+    assert.equal(listTools().find((t) => t.name === name).readOnly, false);
+  }
 });
 
 test('runTool refuses unknown tools', async () => {

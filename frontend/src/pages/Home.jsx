@@ -387,9 +387,9 @@ export default function Home() {
   // approval card). The backend re-resolves the contact and returns
   // the updated task — approving afterwards approves the edited
   // version, never the pre-edit one.
-  const handleAgentUpdateDraft = async ({ recipient, message }) => {
+  const handleAgentUpdateDraft = async ({ recipient, message, subject }) => {
     if (!agentTask) return;
-    const task = await updateAgentTaskDraft(agentTask.id, { recipient, message });
+    const task = await updateAgentTaskDraft(agentTask.id, { recipient, message, subject });
     setAgentTask(task);
   };
 

@@ -46,8 +46,8 @@ async function waitForHttp(url, timeoutMs = 30000) {
   }
 }
 
-function startServer(name, cmd, args, cwd) {
-  const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+function startServer(name, cmd, args, cwd, env = {}) {
+  const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   child.stdout.on('data', () => {});
   child.stderr.on('data', () => {});
   child.on('error', (err) => console.error(`${name} failed to start:`, err.message));
@@ -85,7 +85,11 @@ function agentPanel(page) {
   }
   fs.mkdirSync(SHOTS, { recursive: true });
 
-  const backend = startServer('backend', 'node', ['backend/src/server.js'], ROOT);
+  // The backend runs with the email test transport (stream): it
+  // composes the message and buffers it instead of delivering it, so
+  // the full plan → approve → send flow can run here without
+  // credentials or network. WhatsApp stays disconnected in this VM.
+  const backend = startServer('backend', 'node', ['backend/src/server.js'], ROOT, { EMAIL_TRANSPORT: 'stream' });
   const preview = startServer('preview', 'npm', ['--prefix', 'frontend', 'run', 'preview', '--', '--port', '4173', '--strictPort'], ROOT);
   let browser;
   try {
@@ -172,16 +176,22 @@ function agentPanel(page) {
     await page.waitForFunction(() => document.body.innerText.includes('Cancelled'), null, { timeout: 30000 });
     check('reject: task ends as cancelled', (await panel.textContent()).includes('Cancelled'));
 
-    // 5. Approve completes honestly (nothing is actually sent).
-    await sendChat(page, 'Send an email to the team saying the meeting moved to 3 PM');
+    // 5. Email send, end to end, with the test transport: the
+    //    approval card shows the address and subject, and approving
+    //    really sends (into the stream buffer) and completes.
+    await sendChat(page, 'Send an email to test@example.com saying the meeting moved to 3 PM');
     await page.waitForFunction(() => document.body.innerText.includes('Approval needed'), null, { timeout: 180000 });
-    await page.getByRole('button', { name: 'Approve' }).click();
+    const emailPanelText = (await panel.textContent()) || '';
+    check('email send: approval card shows the address', emailPanelText.includes('test@example.com'), emailPanelText.slice(0, 300));
+    check('email send: approval card shows the subject', emailPanelText.includes('Message from MyPersonalAI'), emailPanelText.slice(0, 300));
+    check('email send: approval card names the platform', emailPanelText.includes('Email'), emailPanelText.slice(0, 300));
+    await page.getByRole('button', { name: 'Approve and Send' }).click();
     await page.waitForFunction(
-      () => document.body.innerText.includes('not connected') || document.body.innerText.includes('nothing was sent'),
+      () => document.body.innerText.includes('Completed') && document.body.innerText.includes('Sent an email to test@example.com'),
       null,
       { timeout: 60000 }
     );
-    check('approve: task completes with an honest nothing-sent note', true);
+    check('email send: task completes with a sent confirmation', true);
 
     // 6. WhatsApp send with WhatsApp disconnected fails honestly:
     //    no approval card (there is nothing to approve — the send

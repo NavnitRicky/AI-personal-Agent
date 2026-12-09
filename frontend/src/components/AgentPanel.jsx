@@ -56,6 +56,7 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
   const [editing, setEditing] = useState(false);
   const [editRecipient, setEditRecipient] = useState('');
   const [editMessage, setEditMessage] = useState('');
+  const [editSubject, setEditSubject] = useState('');
   const [editError, setEditError] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   if (!task) return null;
@@ -71,10 +72,12 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
   // the ambiguity) from toolResults.whatsapp_contact.
   const approval = awaiting ? getApprovalDetails(task) : null;
   const isWhatsApp = Boolean(approval?.isWhatsApp);
+  const isEmail = Boolean(approval?.isEmail);
 
   const startEditing = () => {
     setEditRecipient(approval?.recipient || '');
     setEditMessage(approval?.draft || '');
+    setEditSubject(approval?.subject || '');
     setEditError('');
     setEditing(true);
   };
@@ -84,10 +87,18 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
       setEditError('Both a recipient and a message are required.');
       return;
     }
+    if (isEmail && !editSubject.trim()) {
+      setEditError('A subject is required for email.');
+      return;
+    }
     setSavingEdit(true);
     setEditError('');
     try {
-      await onUpdateDraft({ recipient: editRecipient.trim(), message: editMessage.trim() });
+      await onUpdateDraft({
+        recipient: editRecipient.trim(),
+        message: editMessage.trim(),
+        ...(isEmail ? { subject: editSubject.trim() } : {}),
+      });
       setEditing(false);
     } catch (err) {
       setEditError(err.message || 'Could not save the edit.');
@@ -194,6 +205,11 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
               <span className="font-medium text-text">Platform:</span> WhatsApp
             </p>
           )}
+          {isEmail && (
+            <p className="mt-2 text-sm text-text-2">
+              <span className="font-medium text-text">Platform:</span> Email
+            </p>
+          )}
           {editing ? (
             <div className="mt-3 space-y-2">
               <label className="block">
@@ -215,6 +231,18 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
                   className="mt-1 w-full resize-y rounded-xl border border-border bg-panel px-3 py-2 text-sm text-text outline-none"
                 />
               </label>
+              {isEmail && (
+                <label className="block">
+                  <span className="text-xs font-semibold text-text-2">Subject</span>
+                  <input
+                    type="text"
+                    value={editSubject}
+                    onChange={(e) => setEditSubject(e.target.value)}
+                    placeholder="Email subject"
+                    className="mt-1 w-full rounded-xl border border-border bg-panel px-3 py-2 text-sm text-text outline-none"
+                  />
+                </label>
+              )}
               {editError && <p className="text-sm text-red-400">{editError}</p>}
               <div className="flex gap-2">
                 <button
@@ -245,6 +273,11 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
               {isWhatsApp && approval?.phone && (
                 <p className="mt-1 text-sm text-text-2">
                   <span className="font-medium text-text">Number:</span> {approval.phone}
+                </p>
+              )}
+              {isEmail && approval?.subject && (
+                <p className="mt-1 text-sm text-text-2">
+                  <span className="font-medium text-text">Subject:</span> {approval.subject}
                 </p>
               )}
               {isWhatsApp && !approval?.phone && approval?.contactStatus === 'ambiguous' && (
@@ -302,9 +335,9 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
                 onClick={onApprove}
                 className="rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90"
               >
-                {isWhatsApp ? 'Approve and Send' : 'Approve'}
+                {isWhatsApp || isEmail ? 'Approve and Send' : 'Approve'}
               </button>
-              {isWhatsApp && onUpdateDraft && (
+              {(isWhatsApp || isEmail) && onUpdateDraft && (
                 <button
                   type="button"
                   onClick={startEditing}
@@ -318,12 +351,12 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
                 onClick={onReject}
                 className="rounded-xl border border-border bg-panel px-4 py-2 text-sm font-medium text-text transition hover:bg-panel-2"
               >
-                {isWhatsApp ? 'Cancel' : 'Reject'}
+                {isWhatsApp || isEmail ? 'Cancel' : 'Reject'}
               </button>
             </div>
           )}
           <p className="mt-2 text-xs text-text-3">
-            {isWhatsApp
+            {isWhatsApp || isEmail
               ? 'Nothing will be sent until you approve. Cancelling ends the task — nothing is sent.'
               : 'Nothing will happen until you approve. Rejecting cancels the task.'}
           </p>

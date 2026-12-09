@@ -1,0 +1,82 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Mail, RefreshCw } from 'lucide-react';
+import { getEmailStatus } from '../services/apiService';
+
+// Email connection panel (Settings → Email).
+//
+// Shows whether the agent can send email, and as which account —
+// never any credential. Email is configured in backend/.env
+// (EMAIL_USER + EMAIL_PASS; for Gmail, an app password, not the
+// account password). Without those, the panel honestly says Not
+// connected and shows the setup steps; the agent refuses to send
+// until they are set.
+export default function EmailSettings() {
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const refreshStatus = useCallback(async () => {
+    setBusy(true);
+    try {
+      const s = await getEmailStatus();
+      setStatus(s);
+      setError('');
+    } catch (err) {
+      setStatus(null);
+      setError(err.message || 'Could not reach the backend.');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshStatus();
+  }, [refreshStatus]);
+
+  const configured = Boolean(status?.configured);
+  return (
+    <div className="mt-3 space-y-3">
+      <div className="flex items-center gap-2">
+        <Mail className="h-4 w-4 text-text-2" />
+        <p className="text-sm font-medium text-text">
+          {configured ? `Connected as ${status.account}` : 'Not connected'}
+        </p>
+        <button
+          type="button"
+          onClick={refreshStatus}
+          disabled={busy}
+          title="Refresh email status"
+          aria-label="Refresh email status"
+          className="rounded-lg px-2 py-1 text-xs text-text-2 transition hover:bg-panel-2 hover:text-text disabled:opacity-50"
+        >
+          <RefreshCw className="h-4 w-4" />
+        </button>
+      </div>
+      {status?.transport === 'stream' && (
+        <p className="text-xs text-amber-400">Test transport — messages are composed but not delivered.</p>
+      )}
+      {error && <p className="text-sm text-red-400">{error}</p>}
+      {!configured && !error && (
+        <div className="rounded-xl border border-border bg-panel px-3 py-2 text-xs leading-relaxed text-text-2">
+          <p className="font-semibold text-text">To connect email:</p>
+          <ol className="mt-1 list-decimal pl-5">
+            <li>
+              In your Google Account, turn on 2-Step Verification, then create an app password
+              (Security → 2-Step Verification → App passwords).
+            </li>
+            <li>
+              In <span className="font-mono">backend/.env</span> set{' '}
+              <span className="font-mono">EMAIL_USER</span> to your Gmail address and{' '}
+              <span className="font-mono">EMAIL_PASS</span> to the 16-character app password.
+            </li>
+            <li>Restart the backend and come back here — it will show Connected.</li>
+          </ol>
+          <p className="mt-1">
+            Your Gmail password itself never goes in .env, and nothing here is ever sent to GitHub.
+          </p>
+        </div>
+      )}
+      {configured && status?.detail && <p className="text-xs text-text-3">{status.detail}</p>}
+    </div>
+  );
+}

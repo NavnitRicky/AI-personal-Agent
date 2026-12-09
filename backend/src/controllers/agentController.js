@@ -115,10 +115,10 @@ function reject(req, res) {
 
 async function updateDraft(req, res, next) {
   try {
-    const { recipient, message } = req.body || {};
-    const updated = tasks.updateTaskDraft(req.params.id, { recipient, message });
+    const { recipient, message, subject } = req.body || {};
+    const updated = tasks.updateTaskDraft(req.params.id, { recipient, message, subject });
     if (updated === 'invalid') {
-      return res.status(400).json({ success: false, message: 'Both a recipient and a message are required.' });
+      return res.status(400).json({ success: false, message: 'A recipient and a message are required (and a subject for email).' });
     }
     if (!updated) {
       return res.status(409).json({ success: false, message: 'This task is not waiting for approval, so its draft cannot be edited.' });

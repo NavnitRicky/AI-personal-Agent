@@ -10,6 +10,7 @@ const historyRoutes = require('./routes/historyRoutes');
 const memoryRoutes = require('./routes/memoryRoutes');
 const agentRoutes = require('./routes/agentRoutes');
 const whatsappRoutes = require('./routes/whatsappRoutes');
+const emailRoutes = require('./routes/emailRoutes');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -51,6 +52,7 @@ app.use('/api/history', historyRoutes);
 app.use('/api/memory', memoryRoutes);
 app.use('/api/agent', agentRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
+app.use('/api/email', emailRoutes);
 app.use(errorHandler);
 
 app.listen(PORT, HOST, () => {

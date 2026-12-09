@@ -5,6 +5,7 @@
     "dotenv": "^17.2.1",
     "express": "^5.1.0",
     "multer": "^2.0.1",
+    "nodemailer": "^10.6.5",
     "playwright": "^1.65.2"
   },
   "devDependencies": {
@@ -15,7 +16,7 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "test": "node --test tests/agent.test.js tests/groqClient.test.js tests/persistence.test.js tests/memory-history.test.js tests/planner-repair.test.js tests/whatsapp.test.js"
+    "test": "node --test tests/agent.test.js tests/groqClient.test.js tests/persistence.test.js tests/memory-history.test.js tests/planner-repair.test.js tests/whatsapp.test.js tests/email.test.js"
   },
   "version": "0.1.0"
 }

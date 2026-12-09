@@ -137,3 +137,42 @@ test('approval details: non-WhatsApp task has no platform or phone', () => {
   assert.equal(d.phone, '');
   assert.equal(d.contactStatus, '');
 });
+
+test('approval details: email send shows platform, address and subject', () => {
+  const task = {
+    approvalDescription: 'Send an email',
+    plan: {
+      steps: [
+        { tool: 'prepare_message', args: { recipient: 'test@example.com', purpose: 'Email' } },
+        { tool: 'send_email', args: { recipient: 'test@example.com', subject: 'Hello', message: 'Hi there' } },
+      ],
+    },
+    toolResults: {
+      prepare_message: { draft: 'Hi there', recipient: 'test@example.com', purpose: 'Email', subject: 'Hello' },
+      email_contact: { status: 'resolved', name: 'test@example.com' },
+    },
+  };
+  const d = getApprovalDetails(task);
+  assert.equal(d.isEmail, true);
+  assert.equal(d.isWhatsApp, false);
+  assert.equal(d.platform, 'Email');
+  assert.equal(d.recipient, 'test@example.com');
+  assert.equal(d.subject, 'Hello');
+  assert.equal(d.draft, 'Hi there');
+  assert.equal(d.contactStatus, 'resolved');
+});
+
+test('approval details: email subject falls back to the send step', () => {
+  const task = {
+    approvalDescription: 'Send an email',
+    plan: {
+      steps: [{ tool: 'send_email', args: { recipient: 'test@example.com', subject: 'Message from MyPersonalAI', message: 'Hi' } }],
+    },
+    toolResults: {
+      prepare_message: { draft: 'Hi', recipient: 'test@example.com', purpose: 'Email' },
+      email_contact: { status: 'resolved', name: 'test@example.com' },
+    },
+  };
+  const d = getApprovalDetails(task);
+  assert.equal(d.subject, 'Message from MyPersonalAI');
+});

@@ -181,9 +181,14 @@ test('repair: a valid plan passes through unchanged', () => {
 });
 
 test('repair: prepare_message needs no args and passes through', () => {
+  // A genuine draft-only request ("Prepare a note", no send verb)
+  // is not a WhatsApp send intent, so a prepare-only plan for it
+  // passes through. A prepare-only plan for a SEND ("Prepare a
+  // message for Raushan" — a named recipient + "message" is a send
+  // intent) is rejected instead; see the email.test.js guard test.
   const repaired = repairPlan(
     { kind: 'prepare_message', steps: [{ tool: 'prepare_message', args: {}, purpose: 'draft' }] },
-    'Prepare a message for Raushan',
+    'Prepare a note for Raushan',
   );
   assert.ok(repaired);
   assert.equal(repaired.steps[0].tool, 'prepare_message');

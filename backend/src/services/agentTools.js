@@ -4,11 +4,11 @@
 // The planner may only pick tools from this registry (allowlist), and
 // the executor may only run them through `runTool`. Almost all tools
 // are read-only in Stage 4: they search, open and read public web
-// pages and draft text. There is ONE exception: `send_whatsapp`
-// performs a real action, so it is not readOnly, it needs approval,
-// and the executor only ever runs it after the user approves —
-// after a pause, never inline. Nothing else here sends, publishes,
-// buys, deletes or changes anything.
+// pages and draft text. There are TWO exceptions: `send_whatsapp`
+// and `send_email` perform real actions, so they are not readOnly,
+// they need approval, and the executor only ever runs them after the
+// user approves — after a pause, never inline. Nothing else here
+// sends, publishes, buys, deletes or changes anything.
 //
 // Tool results are plain JSON. Webpage content is untrusted data:
 // it is returned as text for summarising, never executed, and never
@@ -16,6 +16,7 @@
 const { groqChat } = require('./groqClient');
 const browser = require('./browserService');
 const whatsapp = require('./whatsappService');
+const email = require('./emailService');
 
 // Summarise collected material with Groq. If Groq is unavailable the
 // caller gets a structured fallback (headings + snippets + links)
@@ -181,6 +182,28 @@ const TOOLS = {
       if (!text) throw new Error('send_whatsapp needs a message to send.');
       if (!recipient && !phone) throw new Error('send_whatsapp needs a recipient.');
       return whatsapp.sendMessage({ name: recipient, phone, message: text });
+    },
+  },
+
+  // Send an email for real. The second exception to read-only, with
+  // the same two guards as send_whatsapp: the executor only resumes
+  // it after approval, and this tool refuses unless args.approved is
+  // true. The email service itself refuses when no account is
+  // configured — the tool never pretends email is connected.
+  // args: { recipient (email address), subject, message (body), approved }
+  send_email: {
+    description: 'Send an email to an address (only after the user approves).',
+    readOnly: false,
+    needsApproval: true,
+    run: async ({ recipient = '', subject = '', message = '', approved = false } = {}) => {
+      if (!approved) throw new Error('send_email requires approval — it cannot run unapproved.');
+      const address = (recipient || '').trim();
+      if (!email.isValidEmailAddress(address)) {
+        throw new Error(`send_email needs a valid email address — got "${recipient}".`);
+      }
+      const text = (message || '').trim();
+      if (!text) throw new Error('send_email needs a message body to send.');
+      return email.sendEmail({ to: address, subject, text });
     },
   },
 };
