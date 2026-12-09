@@ -163,6 +163,59 @@ function deleteStateFile() {
   }
 }
 
+const DIAG_DIR = path.join(__dirname, '..', '..', 'data', 'whatsapp-diagnostics');
+
+// On a search-box failure, save what the page actually looked like
+// so the next diagnosis is evidence, not guesswork: a screenshot
+// plus a JSON summary (URL, auth state, editable fields, chat-list
+// presence). Kept to the latest 5 pairs; never committed (under
+// backend/data/). Returns the file paths, or nulls on failure.
+async function captureSearchDiagnostics(page) {
+  try {
+    fs.mkdirSync(DIAG_DIR, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const pngPath = path.join(DIAG_DIR, `search-box-${stamp}.png`);
+    const jsonPath = path.join(DIAG_DIR, `search-box-${stamp}.json`);
+    await page.screenshot({ path: pngPath }).catch(() => {});
+    const summary = await page
+      .evaluate(() => {
+        const editables = [...document.querySelectorAll('[contenteditable="true"]')].slice(0, 10).map((el) => ({
+          dataTab: el.getAttribute('data-tab'),
+          ariaLabel: el.getAttribute('aria-label'),
+          role: el.getAttribute('role'),
+          testId: el.getAttribute('data-testid'),
+        }));
+        return {
+          url: location.href,
+          title: document.title,
+          hasChatList: !!document.querySelector('#pane-main, [data-testid="chat-list"]'),
+          editables,
+          bodyText: (document.body?.innerText || '').slice(0, 500),
+        };
+      })
+      .catch(() => ({}));
+    try {
+      summary.state = await detectState(page);
+    } catch {
+      summary.state = 'unknown';
+    }
+    summary.at = new Date().toISOString();
+    fs.writeFileSync(jsonPath, JSON.stringify(summary, null, 2));
+    // Keep only the latest 5 diagnostic pairs.
+    const files = fs.readdirSync(DIAG_DIR).filter((f) => f.startsWith('search-box-')).sort();
+    while (files.length > 10) {
+      try {
+        fs.unlinkSync(path.join(DIAG_DIR, files.shift()));
+      } catch {
+        break;
+      }
+    }
+    return { pngPath, jsonPath, summary };
+  } catch {
+    return { pngPath: null, jsonPath: null, summary: {} };
+  }
+}
+
 // A dedicated context (own cookies/storage) so the WhatsApp session
 // never touches the agent's research browsing, and vice versa.
 async function ensurePage() {
@@ -265,31 +318,44 @@ async function readQrPng(page) {
   return null;
 }
 
-async function findInPage(page, selectors) {
-  for (const sel of selectors) {
-    const loc = page.locator(sel).first();
-    try {
-      if (await loc.count()) return loc;
-    } catch {
-      /* try the next selector */
+// Try each locator in turn; if none matches, pause once (the page
+// may still be rendering) and try them all again. Returns the first
+// locator with count > 0, or null. `makers` are thunks returning a
+// Locator — this keeps accessibility-role, label and CSS candidates
+// in one mechanism instead of three separate lookups. Every maker
+// is used with .first(), so a role that matches several elements
+// still clicks the first one instead of tripping strict mode.
+async function findFirst(page, makers) {
+  const attempt = async () => {
+    for (const make of makers) {
+      try {
+        const loc = make().first();
+        if (await loc.count()) return loc;
+      } catch {
+        /* try the next candidate */
+      }
     }
-  }
+    return null;
+  };
+  const found = await attempt();
+  if (found) return found;
   // Nothing matched yet — the page may still be rendering (this is
   // the "the contact is there but the lookup failed" case: the state
-  // check already saw the chat list, but the search box had not
-  // appeared at the exact moment the lookup ran). locator.count()
-  // does not wait, so give the page one short pause and look once
-  // more instead of failing on a transient render.
+  // check already saw the chat list, but the box had not appeared
+  // at the exact moment the lookup ran). locator.count() does not
+  // wait, so give the page one short pause and look once more
+  // instead of failing on a transient render.
   await page.waitForTimeout(3000).catch(() => {});
-  for (const sel of selectors) {
-    const loc = page.locator(sel).first();
-    try {
-      if (await loc.count()) return loc;
-    } catch {
-      /* try the next selector */
-    }
-  }
-  return null;
+  return attempt();
+}
+
+// CSS-selector lookup, kept for elements that have no useful role
+// or label (the conversation header, the contact-info panel).
+async function findInPage(page, selectors) {
+  return findFirst(
+    page,
+    selectors.map((sel) => () => page.locator(sel))
+  );
 }
 
 const SEARCH_BOX_SELECTORS = [
@@ -307,6 +373,59 @@ const MESSAGE_BOX_SELECTORS = [
   '#main footer div[contenteditable="true"]',
   'footer div[contenteditable="true"]',
 ];
+
+// Search-box candidates, most robust first: the accessibility role
+// and label (independent of WhatsApp's CSS classes and data-tab
+// values, which drift between releases), then the CSS fallbacks.
+function searchBoxCandidates(page) {
+  return [
+    () => page.getByRole('textbox', { name: /search/i }),
+    () => page.getByLabel(/search/i),
+    ...SEARCH_BOX_SELECTORS.map((sel) => () => page.locator(sel)),
+  ];
+}
+async function findSearchBox(page) {
+  return findFirst(page, searchBoxCandidates(page));
+}
+
+// Message-box candidates: the "Type a message" textbox by its
+// accessible name first, then the CSS fallbacks.
+function messageBoxCandidates(page) {
+  return [
+    () => page.getByRole('textbox', { name: /type a message/i }),
+    ...MESSAGE_BOX_SELECTORS.map((sel) => () => page.locator(sel)),
+  ];
+}
+async function findMessageBox(page) {
+  return findFirst(page, messageBoxCandidates(page));
+}
+
+// Wait until WhatsApp Web reports a definite state instead of
+// judging a single instant: the app shell can take seconds to render
+// after navigation, and a lone detectState() during that window
+// returns 'unknown'. Polls until 'connected' or 'awaiting_qr' (the
+// QR state is definite — no point waiting), or the timeout, then
+// returns the last state seen. Never used by the status poll
+// (getStatus must stay instant); only by send/resolve, where a few
+// extra seconds beat a false "not connected".
+async function waitForConnected(page, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let state = await detectState(page);
+  while (state === 'unknown' && Date.now() < deadline) {
+    await page.waitForTimeout(1000).catch(() => {});
+    state = await detectState(page);
+  }
+  return state;
+}
+
+// Bring the page to WhatsApp Web if needed, then wait for it to
+// finish loading. Returns 'connected', 'awaiting_qr' or 'unknown'.
+async function ensureConnectedState(page) {
+  if (!page.url().startsWith(WHATSAPP_URL)) {
+    await loadWhatsApp(page);
+  }
+  return waitForConnected(page);
+}
 
 // Read the chat list after a search: name + subtitle per row.
 async function readSearchResults(page) {
@@ -327,13 +446,38 @@ async function readSearchResults(page) {
     .catch(() => []);
 }
 
+// Search results render after typing; poll until rows appear
+// instead of trusting a fixed sleep (too short on a slow load, and
+// a needless wait on a fast one).
+async function waitForSearchResults(page, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  let results = await readSearchResults(page);
+  while (!results.length && Date.now() < deadline) {
+    await page.waitForTimeout(1000).catch(() => {});
+    results = await readSearchResults(page);
+  }
+  return results;
+}
+
 async function openChatByName(page, name) {
-  const box = await findInPage(page, SEARCH_BOX_SELECTORS);
-  if (!box) throw new Error('Could not find the WhatsApp search box.');
+  const box = await findSearchBox(page);
+  if (!box) {
+    // Do not claim the contact is missing: the search never ran.
+    // Capture what the page actually looked like so the next
+    // diagnosis is evidence, not guesswork, and report the real
+    // state (connected means the session is fine and this is a
+    // markup/timing problem, not an authentication one).
+    const diag = await captureSearchDiagnostics(page);
+    const state = (diag.summary && diag.summary.state) || 'unknown';
+    throw new Error(
+      `Could not find the WhatsApp search box (WhatsApp state: ${state}). ` +
+        `The contact was not searched — this does not mean the contact is missing.` +
+        (diag.jsonPath ? ` Diagnostics saved to ${diag.jsonPath}.` : ' Diagnostics could not be saved.')
+    );
+  }
   await box.click({ timeout: 5000 });
   await page.keyboard.type(name, { delay: 30 });
-  await page.waitForTimeout(2000);
-  const results = await readSearchResults(page);
+  const results = await waitForSearchResults(page);
   const matched = matchContacts(name, results);
   if (matched.status !== 'resolved') return matched;
   // Click the exact row for the resolved contact.
@@ -352,6 +496,46 @@ async function openChatByName(page, name) {
   if (!clicked) return { status: 'uncertain', detail: 'Found the contact but could not open the chat.' };
   await page.waitForTimeout(1500);
   return { ...matched, opened: true };
+}
+
+// Read the open conversation's title from its header. Returns the
+// title, or null when it cannot be read (markup drift — never a
+// reason to block a send on its own).
+async function readOpenChatName(page) {
+  return page
+    .evaluate(() => {
+      const header =
+        document.querySelector('[data-testid="conversation-header"]') || document.querySelector('#main header');
+      if (!header) return null;
+      const titled = header.querySelector('span[title]') || header.querySelector('[title]');
+      const name = (titled?.getAttribute('title') || titled?.textContent || '').trim();
+      return name || null;
+    })
+    .catch(() => null);
+}
+
+// Fail only on a definite mismatch: the header names a different
+// conversation than the one we meant to open. An unreadable header
+// passes (the row click already exact-matched the name), and a
+// phone-path check only fires when the header shows digits that are
+// clearly a different number. This is the last gate before a send:
+// it catches a wrong-chat click instead of messaging the wrong
+// person. Exported for unit tests.
+async function verifyOpenChat(page, expected) {
+  const open = await readOpenChatName(page);
+  if (!open) return null;
+  if (expected.name) {
+    if (open.trim().toLowerCase() !== expected.name.trim().toLowerCase()) {
+      throw new Error(`Opened the wrong conversation ("${open}" instead of "${expected.name}"). Not sending.`);
+    }
+  } else if (expected.phone) {
+    const digits = open.replace(/\D/g, '');
+    const want = expected.phone.replace(/\D/g, '');
+    if (digits.length >= 8 && digits !== want) {
+      throw new Error(`Opened the wrong conversation ("${open}") instead of ${expected.phone}. Not sending.`);
+    }
+  }
+  return open;
 }
 
 // Read the phone number from the open chat's contact-info panel.
@@ -385,7 +569,7 @@ async function readPhoneFromChat(page) {
 }
 
 async function typeAndSend(page, message) {
-  const box = await findInPage(page, MESSAGE_BOX_SELECTORS);
+  const box = await findMessageBox(page);
   if (!box) throw new Error('Could not find the WhatsApp message box.');
   await box.click({ timeout: 5000 });
   await page.keyboard.type(message, { delay: 10 });
@@ -482,7 +666,9 @@ const realClient = {
         return { status: 'resolved', name: q, phone: normalizePhone(q), candidates: [] };
       }
       const page = await ensurePage();
-      const state = page.url().startsWith('https://web.whatsapp.com') ? await detectState(page) : await loadWhatsApp(page);
+      // Wait for WhatsApp Web to finish loading instead of judging
+      // a single instant: the shell can take seconds to render.
+      const state = await ensureConnectedState(page);
       if (state !== 'connected') {
         return { status: 'uncertain', candidates: [], detail: 'WhatsApp is not connected.' };
       }
@@ -491,6 +677,9 @@ const realClient = {
       if (opened.status === 'ambiguous') return { status: 'ambiguous', candidates: opened.candidates };
       if (opened.status === 'not_found') return { status: 'not_found', candidates: [] };
       if (opened.status === 'uncertain') return { status: 'uncertain', candidates: [], detail: opened.detail };
+      // Confirm the chat that opened is the contact we matched —
+      // its phone number must come from the right conversation.
+      await verifyOpenChat(page, { name: opened.name });
       const phone = await readPhoneFromChat(page);
       return {
         status: phone ? 'resolved' : 'uncertain',
@@ -507,7 +696,7 @@ const realClient = {
       const text = (message || '').trim();
       if (!text) throw new Error('Cannot send an empty WhatsApp message.');
       const page = await ensurePage();
-      const state = page.url().startsWith('https://web.whatsapp.com') ? await detectState(page) : await loadWhatsApp(page);
+      const state = await ensureConnectedState(page);
       if (state !== 'connected') {
         throw new Error('WhatsApp is not connected. Connect it in Settings first.');
       }
@@ -518,10 +707,10 @@ const realClient = {
           timeout: PAGE_TIMEOUT_MS,
           waitUntil: 'domcontentloaded',
         });
-        await page.waitForTimeout(2500);
-        if (await detectState(page) !== 'connected') {
+        if ((await waitForConnected(page)) !== 'connected') {
           throw new Error('Could not open WhatsApp — the number may not be on WhatsApp.');
         }
+        await verifyOpenChat(page, { phone: targetPhone });
       } else {
         if (!name) throw new Error('No recipient given for the WhatsApp message.');
         const opened = await openChatByName(page, name);
@@ -532,6 +721,10 @@ const realClient = {
               : `No WhatsApp contact named "${name}" was found.`
           );
         }
+        // Last gate before typing: the open conversation must be the
+        // one we meant. A definite mismatch fails instead of sending
+        // to the wrong person.
+        await verifyOpenChat(page, { name: opened.name });
       }
       await typeAndSend(page, text);
       await page.waitForTimeout(2500);
@@ -576,6 +769,8 @@ module.exports = {
   normalizePhone,
   isPhoneLike,
   scoreName,
+  verifyOpenChat,
+  readOpenChatName,
   // Test seam: replace the whole provider with a mock, then restore.
   __setClientOverride: (mock) => {
     clientOverride = mock || null;

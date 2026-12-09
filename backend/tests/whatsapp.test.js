@@ -182,7 +182,8 @@ test('resolveContact finds a contact whose search box appears late — regressio
     url: () => 'https://web.whatsapp.com/',
     isClosed: () => false,
     // evaluate() answers in call order: detectState, search results,
-    // row click, contact-info panel text.
+    // row click, open-chat header name (verifyOpenChat), contact-info
+    // panel text.
     evaluate: (() => {
       let calls = 0;
       return async () => {
@@ -190,6 +191,7 @@ test('resolveContact finds a contact whose search box appears late — regressio
         if (calls === 1) return { qr: false, loggedIn: true };
         if (calls === 2) return [{ name: 'Raushan Kumar', detail: '+15551234567' }];
         if (calls === 3) return true;
+        if (calls === 4) return 'Raushan Kumar';
         return 'Raushan Kumar\n+15551234567\n';
       };
     })(),
@@ -558,4 +560,177 @@ test('ambiguous contact pauses for clarification and bounces back on approve', a
   assert.equal(bounced.status, 'awaiting_approval');
   assert.match(bounced.errorMessage, /More than one contact/);
   assert.equal(sends.length, 0);
+});
+
+test('resolveContact finds NAV by role, waiting for load and results — the reported NAV failure', async () => {
+  // The reported failure: 'Could not look up "NAV" on WhatsApp:
+  // Could not find the WhatsApp search box.' The contact exists.
+  // This test proves the fixed lookup: the page is still loading on
+  // the first check (unknown), the search box is found only through
+  // its accessibility role (every CSS selector misses), and the
+  // results arrive after a delay — all three waits must succeed.
+  const stateFile = path.join(__dirname, '..', 'data', 'whatsapp-state.json');
+  let detectCalls = 0;
+  let resultsCalls = 0;
+  let roleUsed = false;
+  const fakePage = {
+    url: () => 'https://web.whatsapp.com/',
+    isClosed: () => false,
+    // Branch on the evaluated function's source: detectState,
+    // search results, row click, open-chat header, phone panel.
+    evaluate: async (fn) => {
+      const src = typeof fn === 'function' ? fn.toString() : '';
+      if (src.includes('dispatchEvent')) return true;
+      if (src.includes('loggedIn')) {
+        detectCalls += 1;
+        return detectCalls === 1 ? { qr: false, loggedIn: false } : { qr: false, loggedIn: true };
+      }
+      if (src.includes('cell-frame-container')) {
+        resultsCalls += 1;
+        return resultsCalls === 1 ? [] : [{ name: 'NAV', detail: '+919876543210' }];
+      }
+      if (src.includes('conversation-header')) return 'NAV';
+      if (src.includes('contact-info')) return 'NAV\n+919876543210\n';
+      return null;
+    },
+    locator: (sel) => ({
+      first: () => ({
+        // Only the conversation header matches by CSS; every CSS
+        // search-box selector misses, so the role path must find it.
+        count: async () => (sel.includes('header') ? 1 : 0),
+        click: async () => {},
+      }),
+    }),
+    getByRole: () => ({
+      first: () => ({
+        count: async () => {
+          roleUsed = true;
+          return 1;
+        },
+        click: async () => {},
+      }),
+    }),
+    getByLabel: () => ({
+      first: () => ({
+        count: async () => 0,
+        click: async () => {},
+      }),
+    }),
+    keyboard: { type: async () => {}, press: async () => {} },
+    waitForTimeout: async () => {},
+    screenshot: async () => {},
+    title: async () => 'WhatsApp',
+    close: async () => {},
+  };
+  const fakeContext = {
+    newPage: async () => fakePage,
+    storageState: async ({ path: outPath }) => {
+      fs.writeFileSync(outPath, JSON.stringify({ marker: 'fake-session' }));
+    },
+    close: async () => {},
+  };
+  whatsapp.__setBrowserOverride({ newContext: async () => fakeContext });
+  try {
+    const resolution = await whatsapp.resolveContact('NAV');
+    assert.equal(roleUsed, true); // found by accessibility role, not CSS
+    assert.ok(detectCalls >= 2); // waited for WhatsApp to finish loading
+    assert.ok(resultsCalls >= 2); // waited for search results to appear
+    assert.equal(resolution.status, 'resolved');
+    assert.equal(resolution.name, 'NAV');
+    assert.equal(resolution.phone, '+919876543210');
+  } finally {
+    await whatsapp.disconnect();
+    whatsapp.__clearBrowserOverride();
+  }
+  assert.equal(fs.existsSync(stateFile), false);
+});
+
+test('missing search box saves diagnostics and names the real reason — never "contact not found"', async () => {
+  // If the box truly cannot be found, the failure must carry
+  // evidence (screenshot + page summary) and the actual reason:
+  // the search never ran, so the contact's existence is unknown.
+  const diagDir = path.join(__dirname, '..', 'data', 'whatsapp-diagnostics');
+  const fakePage = {
+    url: () => 'https://web.whatsapp.com/',
+    isClosed: () => false,
+    evaluate: async (fn) => {
+      const src = typeof fn === 'function' ? fn.toString() : '';
+      if (src.includes('loggedIn')) return { qr: false, loggedIn: true };
+      if (src.includes('contenteditable')) {
+        return {
+          url: 'https://web.whatsapp.com/',
+          title: 'WhatsApp',
+          hasChatList: true,
+          editables: [{ dataTab: '10', ariaLabel: 'Type a message', role: 'textbox', testId: null }],
+          bodyText: 'NAV',
+        };
+      }
+      return null;
+    },
+    locator: () => ({ first: () => ({ count: async () => 0, click: async () => {} }) }),
+    getByRole: () => ({ first: () => ({ count: async () => 0, click: async () => {} }) }),
+    getByLabel: () => ({ first: () => ({ count: async () => 0, click: async () => {} }) }),
+    keyboard: { type: async () => {}, press: async () => {} },
+    waitForTimeout: async () => {},
+    screenshot: async ({ path: outPath }) => {
+      fs.writeFileSync(outPath, Buffer.from('fake-png'));
+    },
+    title: async () => 'WhatsApp',
+    close: async () => {},
+  };
+  const fakeContext = {
+    newPage: async () => fakePage,
+    storageState: async ({ path: outPath }) => {
+      fs.writeFileSync(outPath, JSON.stringify({ marker: 'fake-session' }));
+    },
+    close: async () => {},
+  };
+  whatsapp.__setBrowserOverride({ newContext: async () => fakeContext });
+  try {
+    await assert.rejects(whatsapp.resolveContact('NAV'), (err) => {
+      assert.match(err.message, /Could not find the WhatsApp search box/);
+      assert.match(err.message, /WhatsApp state: connected/);
+      assert.match(err.message, /does not mean the contact is missing/);
+      assert.match(err.message, /Diagnostics saved to .*whatsapp-diagnostics/);
+      return true;
+    });
+    const files = fs.readdirSync(diagDir).filter((f) => f.startsWith('search-box-'));
+    assert.ok(files.some((f) => f.endsWith('.png')));
+    const jsonFile = files.find((f) => f.endsWith('.json'));
+    assert.ok(jsonFile);
+    const summary = JSON.parse(fs.readFileSync(path.join(diagDir, jsonFile), 'utf8'));
+    assert.equal(summary.state, 'connected');
+    assert.equal(summary.hasChatList, true);
+    assert.equal(summary.editables.length, 1);
+  } finally {
+    await whatsapp.disconnect();
+    whatsapp.__clearBrowserOverride();
+    try {
+      for (const f of fs.readdirSync(diagDir)) fs.unlinkSync(path.join(diagDir, f));
+      fs.rmdirSync(diagDir);
+    } catch {
+      /* diagnostics are best-effort */
+    }
+  }
+});
+
+test('verifyOpenChat fails only on a definite wrong conversation', async () => {
+  const pageFor = (headerName) => ({
+    evaluate: async () => headerName,
+  });
+  // Exact match passes and returns the open name.
+  assert.equal(await whatsapp.verifyOpenChat(pageFor('NAV'), { name: 'NAV' }), 'NAV');
+  // A different conversation fails instead of sending to the wrong person.
+  await assert.rejects(whatsapp.verifyOpenChat(pageFor('Rahul'), { name: 'NAV' }), /wrong conversation/);
+  // An unreadable header passes — markup drift must not block a send.
+  assert.equal(await whatsapp.verifyOpenChat(pageFor(null), { name: 'NAV' }), null);
+  // Phone path: matching digits pass, different digits fail.
+  assert.equal(
+    await whatsapp.verifyOpenChat(pageFor('+919876543210'), { phone: '+919876543210' }),
+    '+919876543210'
+  );
+  await assert.rejects(
+    whatsapp.verifyOpenChat(pageFor('+911111111111'), { phone: '+919876543210' }),
+    /wrong conversation/
+  );
 });
