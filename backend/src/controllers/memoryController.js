@@ -52,7 +52,11 @@ async function update(req, res, next) {
 async function remove(req, res, next) {
   try {
     const deleted = await memoryService.deleteMemory(req.params.id);
-    if (!deleted) throw new Error('Memory not found.');
+    if (!deleted) {
+      const err = new Error('Memory not found.');
+      err.status = 404;
+      throw err;
+    }
     res.json({ success: true, deleted: true });
   } catch (err) {
     next(err);

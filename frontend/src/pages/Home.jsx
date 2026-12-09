@@ -28,6 +28,7 @@ import {
 } from '../services/apiService.js';
 import { speakWithBrowserVoice, stopAudio } from '../services/audioService.js';
 import { stripMarkdownForSpeech } from '../utils/stripMarkdownForSpeech.js';
+import { showToast } from '../utils/toast.js';
 
 // Fast-path check for agent work: instructions that ask the assistant
 // to DO something on the web (search, open a site, research, prepare a
@@ -163,7 +164,7 @@ export default function Home() {
       setForgetCandidates([]);
       setMobileSidebarOpen(false);
     } catch (err) {
-      alert(err.message || 'Could not open that chat.');
+      showToast(err.message || 'Could not open that chat.');
     }
   };
 
@@ -174,7 +175,7 @@ export default function Home() {
       setConversations((list) => list.filter((c) => c.id !== id));
       if (id === currentId) startNewChat();
     } catch (err) {
-      alert(err.message || 'Could not delete that chat.');
+      showToast(err.message || 'Could not delete that chat.');
     }
   };
 
@@ -193,7 +194,7 @@ export default function Home() {
       startNewChat();
       setSettingsOpen(false);
     } catch (err) {
-      alert(err.message || 'Could not delete all chats.');
+      showToast(err.message || 'Could not delete all chats.');
     }
   };
 
@@ -235,7 +236,7 @@ export default function Home() {
     try {
       await updateMemory(id, { status: 'approved' });
     } catch (err) {
-      alert(err.message || 'Could not save that memory.');
+      showToast(err.message || 'Could not save that memory.');
     }
     setMemorySuggestion(null);
   };
@@ -243,7 +244,7 @@ export default function Home() {
     try {
       await updateMemory(id, { status: 'rejected' });
     } catch (err) {
-      alert(err.message || 'Could not reject that memory.');
+      showToast(err.message || 'Could not reject that memory.');
     }
     setMemorySuggestion(null);
   };
@@ -251,7 +252,7 @@ export default function Home() {
     try {
       await updateMemory(id, { ...patch, status: 'approved' });
     } catch (err) {
-      alert(err.message || 'Could not save that memory.');
+      showToast(err.message || 'Could not save that memory.');
     }
     setMemorySuggestion(null);
   };
@@ -261,7 +262,7 @@ export default function Home() {
     try {
       await deleteMemory(id);
     } catch (err) {
-      alert(err.message || 'Could not delete that memory.');
+      showToast(err.message || 'Could not delete that memory.');
     }
     setForgetCandidates((list) => list.filter((c) => c.id !== id));
   };
@@ -316,9 +317,11 @@ export default function Home() {
 
   const pollAgentTask = (taskId) => {
     stopAgentPolling();
+    let failures = 0;
     agentPollRef.current = setInterval(async () => {
       try {
         const task = await getAgentTask(taskId);
+        failures = 0;
         setAgentTask(task);
         if (['completed', 'failed', 'cancelled'].includes(task.status)) {
           stopAgentPolling();
@@ -326,8 +329,13 @@ export default function Home() {
         }
       } catch {
         // One failed poll is not a failed task — keep polling; the
-        // next tick retries. If the backend is gone, the banner
-        // already says so.
+        // next tick retries. But a dead backend used to be polled
+        // forever: after 5 straight failures (~10 s), stop and say so.
+        failures += 1;
+        if (failures >= 5) {
+          stopAgentPolling();
+          showToast('Lost connection to the backend — task updates paused. Check the backend is running, then send the request again.');
+        }
       }
     }, 2000);
   };
@@ -357,7 +365,7 @@ export default function Home() {
       const task = await cancelAgentTask(agentTask.id);
       setAgentTask(task);
     } catch (err) {
-      alert(err.message || 'Could not cancel that task.');
+      showToast(err.message || 'Could not cancel that task.');
     }
   };
 
@@ -368,7 +376,7 @@ export default function Home() {
       setAgentTask(task);
       pollAgentTask(task.id);
     } catch (err) {
-      alert(err.message || 'Could not approve that task.');
+      showToast(err.message || 'Could not approve that task.');
     }
   };
 
@@ -379,7 +387,7 @@ export default function Home() {
       setAgentTask(task);
       stopAgentPolling();
     } catch (err) {
-      alert(err.message || 'Could not reject that task.');
+      showToast(err.message || 'Could not reject that task.');
     }
   };
 
@@ -419,9 +427,9 @@ export default function Home() {
     // Capture the mode at send time, so switching it mid-reply does
     // not change how this reply comes back.
     const mode = replyMode;
+    const history = [...messages, { role: 'user', content: text, createdAt: nowIso() }];
     try {
       setStatus('thinking');
-      const history = [...messages, { role: 'user', content: text, createdAt: nowIso() }];
       setMessages(history);
       // The backend also uses earlier saved chats as memory, so the
       // reply can be based on your history, not just this chat. The
@@ -436,7 +444,20 @@ export default function Home() {
       await persistConversation(fullMessages, reply);
       await speakReply(reply, mode);
     } catch (err) {
-      alert(err.message || 'Something went wrong.');
+      const message = err.message || 'Something went wrong.';
+      showToast(message);
+      // The failure is also part of the conversation, not just a
+      // toast that disappears: the assistant says so honestly, and
+      // the message is saved like any other reply (the same pattern
+      // failed agent tasks already use).
+      const failureText = `I couldn't answer that: ${message}`;
+      const fullMessages = [...history, { role: 'assistant', content: failureText, createdAt: nowIso() }];
+      setMessages(fullMessages);
+      try {
+        await persistConversation(fullMessages, failureText);
+      } catch {
+        // Saving is best-effort; the message is already on screen.
+      }
     } finally {
       sendingRef.current = false;
       setStatus('idle');
@@ -465,7 +486,18 @@ export default function Home() {
       await persistConversation(fullMessages, reply);
       await speakReply(reply, mode);
     } catch (err) {
-      alert(err.message || 'Something went wrong.');
+      const message = err.message || 'Something went wrong.';
+      showToast(message);
+      // Same as sendMessage: the failure belongs in the conversation,
+      // not only in a toast that disappears.
+      const failureText = `I couldn't answer that: ${message}`;
+      const fullMessages = [...historyUpToUser, { role: 'assistant', content: failureText, createdAt: nowIso() }];
+      setMessages(fullMessages);
+      try {
+        await persistConversation(fullMessages, failureText);
+      } catch {
+        // Saving is best-effort; the message is already on screen.
+      }
     } finally {
       sendingRef.current = false;
       setStatus('idle');
@@ -485,10 +517,11 @@ export default function Home() {
       await startRecording();
     } catch (err) {
       setStatus('idle');
-      alert(
+      showToast(
         err?.name === 'NotAllowedError'
           ? 'Microphone access is blocked. Allow the mic in Chrome (lock icon in the address bar > Site settings > Microphone > Allow), then reload the page.'
-          : `Microphone error: ${err?.message || 'Microphone access is needed to record.'}`
+          : `Microphone error: ${err?.message || 'Microphone access is needed to record.'}`,
+        8000
       );
     }
   };
@@ -498,7 +531,13 @@ export default function Home() {
     releaseRef.current = true;
     try {
       const blob = await stopRecording();
-      if (!blob) return;
+      // No audio captured (mic stopped before it produced a blob):
+      // go back to idle instead of leaving the status stuck on
+      // "Listening…", which used to happen here.
+      if (!blob) {
+        setStatus('idle');
+        return;
+      }
       // Only a near-empty recording (a quick tap, almost no audio) is
       // rejected here. Groq only needs 0.01s of audio, so anything
       // real is sent to Groq and let it decide; if it does say the
@@ -506,7 +545,7 @@ export default function Home() {
       // raw error.
       if (blob.size < 200) {
         setStatus('idle');
-        alert('That was too short — hold the mic button, speak a full sentence, then let go.');
+        showToast('That was too short — hold the mic button, speak a full sentence, then let go.');
         return;
       }
       const text = await transcribeAudio(blob);
@@ -516,7 +555,7 @@ export default function Home() {
       }
       await sendMessage(text);
     } catch (err) {
-      alert(
+      showToast(
         /too short/i.test(err.message || '')
           ? 'That was too short — hold the mic button, speak a full sentence, then let go.'
           : err.message || 'Something went wrong.'
@@ -560,7 +599,7 @@ export default function Home() {
       }
       await sendMessage(text);
     } catch (err) {
-      alert(err.message || 'Something went wrong.');
+      showToast(err.message || 'Something went wrong.');
       setStatus('idle');
     }
   };
@@ -584,7 +623,7 @@ export default function Home() {
       startAutoListen((blob) => handleAutoSpeechRef.current(blob)).catch((err) => {
         setHandsFree(false);
         setStatus('idle');
-        alert(
+        showToast(
           err?.name === 'NotAllowedError'
             ? 'Microphone access is blocked. Allow the mic in Chrome (lock icon in the address bar > Site settings > Microphone > Allow), then reload the page.'
             : `Microphone error: ${err?.message || 'Microphone access is needed for hands-free listening.'}`

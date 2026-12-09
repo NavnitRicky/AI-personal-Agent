@@ -106,9 +106,26 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
       setSavingEdit(false);
     }
   };
-  const progress =
-    task.totalSteps > 0 ? Math.round(((task.stepIndex || 0) + (done ? 1 : 0)) / task.totalSteps * 100) : active ? 10 : 100;
   const steps = Array.isArray(task.steps) ? task.steps : [];
+  // Progress: completed steps plus half a step while one is running,
+  // so the bar moves during the first step instead of sitting at 0%.
+  // Capped below 100% until the task is actually done.
+  const completedSteps = steps.filter((s) => s.status === 'completed').length;
+  const hasRunningStep = steps.some((s) => s.status === 'running');
+  const progress = done
+    ? 100
+    : task.totalSteps > 0
+      ? Math.min(
+          95,
+          Math.round(
+            ((steps.length ? completedSteps + (hasRunningStep ? 0.5 : 0) : task.stepIndex || 0) /
+              task.totalSteps) *
+              100
+          )
+        )
+      : active
+        ? 10
+        : 100;
 
   return (
     <div className="mx-3 mb-3 overflow-hidden rounded-2xl border border-border bg-panel shadow-lg md:mx-5">
@@ -162,7 +179,7 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
             <p className="shrink-0 text-xs text-text-3">{progress}%</p>
           </div>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-panel-2">
-            <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-blue-500 transition-all" style={{ width: `${progress}%` }} />
+            <div className="progress-fill h-full rounded-full transition-all" style={{ width: `${progress}%` }} />
           </div>
         </div>
       )}
@@ -249,7 +266,7 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
                   type="button"
                   onClick={saveEdit}
                   disabled={savingEdit}
-                  className="rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90 disabled:opacity-50"
+                  className="rounded-xl btn-primary px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90 disabled:opacity-50"
                 >
                   {savingEdit ? 'Saving…' : 'Save changes'}
                 </button>
@@ -333,7 +350,7 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
               <button
                 type="button"
                 onClick={onApprove}
-                className="rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90"
+                className="rounded-xl btn-primary px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90"
               >
                 {isWhatsApp || isEmail ? 'Approve and Send' : 'Approve'}
               </button>

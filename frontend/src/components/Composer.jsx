@@ -56,7 +56,7 @@ export default function Composer({
               onClick={() => setReplyMode('voice')}
               title="Voice reply: spoken out loud"
               className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
-                replyMode === 'voice' ? 'bg-gradient-to-r from-violet-600 to-blue-600 text-white shadow' : 'text-text-2 hover:text-text'
+                replyMode === 'voice' ? 'btn-primary text-white shadow' : 'text-text-2 hover:text-text'
               }`}
             >
               <Volume2 className="h-3.5 w-3.5" />
@@ -67,7 +67,7 @@ export default function Composer({
               onClick={() => setReplyMode('text')}
               title="Text reply: shown as text only"
               className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
-                replyMode === 'text' ? 'bg-gradient-to-r from-violet-600 to-blue-600 text-white shadow' : 'text-text-2 hover:text-text'
+                replyMode === 'text' ? 'btn-primary text-white shadow' : 'text-text-2 hover:text-text'
               }`}
             >
               <MessageSquareText className="h-3.5 w-3.5" />

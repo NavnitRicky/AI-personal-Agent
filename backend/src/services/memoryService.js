@@ -51,6 +51,19 @@ function handleError(err, action) {
   throw new Error(`Could not ${action} memory: ${err?.message || 'Supabase error'}`);
 }
 
+// A missing row is a 404, not a 500 — and a real Supabase failure
+// must never be misreported as "not found". Supabase's .single()
+// returns error code PGRST116 when no row matches.
+function notFoundError() {
+  const err = new Error('Memory not found.');
+  err.status = 404;
+  return err;
+}
+
+function isNoRow(error) {
+  return error && error.code === 'PGRST116';
+}
+
 async function listMemories({ category, status, search, limit = 100 } = {}) {
   const supabase = getSupabase();
   let query = supabase
@@ -78,7 +91,10 @@ async function getMemory(id) {
     .eq('user_id', OWNER_ID)
     .eq('id', id)
     .single();
-  if (error) throw new Error('Memory not found.');
+  if (error) {
+    if (isNoRow(error)) throw notFoundError();
+    throw error;
+  }
   return cleanRow(data);
 }
 
@@ -137,7 +153,10 @@ async function updateMemory(id, patch) {
     .eq('id', id)
     .select()
     .single();
-  if (error) throw new Error('Memory not found.');
+  if (error) {
+    if (isNoRow(error)) throw notFoundError();
+    throw error;
+  }
   return cleanRow(data);
 }
 

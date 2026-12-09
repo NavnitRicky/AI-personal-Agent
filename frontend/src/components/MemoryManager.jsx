@@ -8,6 +8,7 @@ import {
   updateMemory,
 } from '../services/apiService.js';
 import { CATEGORY_LABELS } from './MemoryCards.jsx';
+import { showToast } from '../utils/toast.js';
 
 const CATEGORIES = Object.keys(CATEGORY_LABELS);
 
@@ -67,14 +68,18 @@ export default function MemoryManager() {
     approved: memories.filter((m) => m.status === 'approved').length,
     pending: memories.filter((m) => m.status === 'pending').length,
   };
-  const recent = [...memories].slice(0, 3);
+  // "Recently added" really is the newest first (by created date),
+  // not just the first three rows the API happened to return.
+  const recent = [...memories]
+    .sort((a, b) => String(b.created_at || b.updated_at || '').localeCompare(String(a.created_at || a.updated_at || '')))
+    .slice(0, 3);
 
   const act = async (fn, failMsg) => {
     try {
       await fn();
       await refresh();
     } catch (err) {
-      alert(err.message || failMsg);
+      showToast(err.message || failMsg);
     }
   };
 
@@ -236,7 +241,7 @@ export default function MemoryManager() {
               type="button"
               onClick={handleAdd}
               disabled={!newKey.trim() || !newValue.trim()}
-              className="rounded-full bg-gradient-to-r from-violet-600 to-blue-600 px-3.5 py-1.5 text-xs font-medium text-white transition disabled:opacity-50"
+              className="rounded-full btn-primary px-3.5 py-1.5 text-xs font-medium text-white transition disabled:opacity-50"
             >
               Save memory
             </button>
@@ -284,7 +289,7 @@ export default function MemoryManager() {
                       type="button"
                       onClick={() => saveEdit(m)}
                       disabled={!editKey.trim() || !editValue.trim()}
-                      className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-violet-600 to-blue-600 px-3 py-1.5 text-xs font-medium text-white transition disabled:opacity-50"
+                      className="flex items-center gap-1.5 rounded-full btn-primary px-3 py-1.5 text-xs font-medium text-white transition disabled:opacity-50"
                     >
                       <Check className="h-3.5 w-3.5" /> Save
                     </button>
@@ -329,7 +334,7 @@ export default function MemoryManager() {
                         <button
                           type="button"
                           onClick={() => act(() => updateMemory(m.id, { status: 'approved' }), 'Could not approve.')}
-                          className="flex items-center gap-1 rounded-full bg-gradient-to-r from-violet-600 to-blue-600 px-2.5 py-1 text-[11px] font-medium text-white"
+                          className="flex items-center gap-1 rounded-full btn-primary px-2.5 py-1 text-[11px] font-medium text-white"
                         >
                           <Check className="h-3 w-3" /> Approve
                         </button>

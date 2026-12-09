@@ -104,8 +104,11 @@ function agentPanel(page) {
       if (msg.type() === 'error') consoleErrors.push(msg.text());
     });
     page.on('pageerror', (err) => pageErrors.push(String(err)));
-    // The app reports chat failures with a native alert() dialog.
-    // Record and accept them instead of letting them block the run.
+    // Chat failures are reported with an in-app toast and an honest
+    // assistant message in the conversation (no native alert()).
+    // Record and accept any native dialog anyway (delete
+    // confirmations still use window.confirm) instead of letting
+    // one block the run.
     page.on('dialog', async (dialog) => {
       dialogs.push(dialog.message());
       await dialog.accept();
@@ -118,15 +121,21 @@ function agentPanel(page) {
     await page.getByLabel('Type a message').waitFor({ timeout: 15000 });
     check('app loads with composer', true);
 
-    // 1. Typed chat round-trips (no Groq key here: the app reports
-    //    the missing key with an alert dialog, which is the honest
-    //    failure for a keyless environment).
+    // 1. Typed chat round-trips (no usable Groq key here: the
+    //    assistant says so honestly in the conversation, and a toast
+    //    shows it too).
     await sendChat(page, 'Hello, who are you?');
-    // Wait in Node (the dialog text lives in this process, not the page).
+    // Wait for the reply or the honest failure message to appear.
     let chatAnswered = false;
+    let chatFailureSurfaced = false;
     for (let i = 0; i < 30; i++) {
-      if (dialogs.some((m) => m.includes('GROQ_API_KEY is not set'))) { chatAnswered = true; break; }
-      if ((await page.textContent('body')).includes('helpful personal')) { chatAnswered = true; break; }
+      const body = await page.textContent('body');
+      if (body.includes('helpful personal')) { chatAnswered = true; break; }
+      if (body.includes('GROQ_API_KEY') || body.includes('Invalid API Key')) {
+        chatAnswered = true;
+        chatFailureSurfaced = true;
+        break;
+      }
       await sleep(2000);
     }
     const chatText = await page.textContent('body');
@@ -249,11 +258,12 @@ function agentPanel(page) {
     // not regressions — (1) Google Fonts fails to load through the
     // VM's egress proxy (ERR_TUNNEL_CONNECTION_FAILED, pre-existing),
     // (2) the no-key chat call returns HTTP 500 (the backend reports
-    // the missing key that way — audit issue 7, not fixed here).
+    // the missing key that way — audit issue 7, not fixed here), which
+    // is expected when the failure was honestly surfaced in the chat.
     // Anything else is a real failure.
     const unexpectedConsoleErrors = consoleErrors.filter((m) => {
       if (/ERR_TUNNEL_CONNECTION_FAILED/.test(m)) return false;
-      if (/status of 500/.test(m) && dialogs.some((d) => d.includes('GROQ_API_KEY is not set'))) return false;
+      if (/status of 500/.test(m) && chatFailureSurfaced) return false;
       return true;
     });
     check(

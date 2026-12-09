@@ -42,8 +42,31 @@ test('isValidEmailAddress accepts addresses and rejects names and junk', () => {
 test('getStatus honestly reports email as not connected without credentials', () => {
   const status = email.getStatus();
   assert.equal(status.configured, false);
+  assert.equal(status.verified, false);
   assert.equal(status.account, null);
   assert.match(status.detail, /Email is not connected/);
+});
+
+test('getStatus reports verified: true for the test transport', () => {
+  email.__setTransportOverride({
+    sendMail: async () => ({ messageId: '<fake-verify@example.com>' }),
+  });
+  const status = email.getStatus();
+  assert.equal(status.configured, true);
+  assert.equal(status.verified, true);
+});
+
+test('a send failure marks the account unverified in getStatus', async () => {
+  email.__setTransportOverride({
+    sendMail: async () => {
+      throw new Error('Invalid login: 535-5.7.8 Username and Password not accepted');
+    },
+  });
+  await assert.rejects(email.sendEmail({ to: 'test@example.com', subject: 'Hi', text: 'Hello' }));
+  const status = email.getStatus();
+  assert.equal(status.configured, true);
+  assert.equal(status.verified, false);
+  assert.match(status.detail, /could not be verified/);
 });
 
 test('sendEmail refuses without configuration — never pretends to send', async () => {

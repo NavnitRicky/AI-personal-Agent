@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
+import { useEffect } from 'react';
 import { Mic, Square, X } from 'lucide-react';
 import MarkdownText from './MarkdownText.jsx';
 import VoiceOrb from './VoiceOrb.jsx';
@@ -27,6 +28,16 @@ export default function VoiceView({
 }) {
   const effectiveStatus = isRecording ? 'listening' : status;
   const busy = isRecording || status === 'speaking' || status === 'thinking';
+
+  // Escape closes the voice screen.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   return (
     <AnimatePresence>
@@ -79,7 +90,7 @@ export default function VoiceView({
                 className={`flex items-center gap-2 rounded-full px-6 py-3 text-sm font-semibold text-white shadow-lg transition active:scale-95 ${
                   isRecording
                     ? 'bg-red-500 shadow-red-500/30'
-                    : 'bg-gradient-to-r from-violet-600 to-blue-600 shadow-violet-600/30'
+                    : 'btn-primary shadow-violet-600/30'
                 }`}
               >
                 <Mic className="h-4 w-4" />

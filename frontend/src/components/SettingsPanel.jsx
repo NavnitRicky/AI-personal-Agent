@@ -87,6 +87,16 @@ export default function SettingsPanel({
 }) {
   const [voices, setVoices] = useState([]);
 
+  // Escape closes the drawer.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   // Load the browser's real speech voices (Chrome loads them async).
   useEffect(() => {
     if (!('speechSynthesis' in window)) return;
@@ -154,14 +164,14 @@ export default function SettingsPanel({
                     <button
                       type="button"
                       onClick={() => setReplyMode('voice')}
-                      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${replyMode === 'voice' ? 'bg-gradient-to-r from-violet-600 to-blue-600 text-white shadow' : 'text-text-2'}`}
+                      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${replyMode === 'voice' ? 'btn-primary text-white shadow' : 'text-text-2'}`}
                     >
                       <Volume2 className="h-3.5 w-3.5" /> Voice
                     </button>
                     <button
                       type="button"
                       onClick={() => setReplyMode('text')}
-                      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${replyMode === 'text' ? 'bg-gradient-to-r from-violet-600 to-blue-600 text-white shadow' : 'text-text-2'}`}
+                      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${replyMode === 'text' ? 'btn-primary text-white shadow' : 'text-text-2'}`}
                     >
                       <MessageSquareText className="h-3.5 w-3.5" /> Text
                     </button>

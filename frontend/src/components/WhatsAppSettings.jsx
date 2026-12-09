@@ -141,7 +141,7 @@ export default function WhatsAppSettings() {
             type="button"
             onClick={handleConnect}
             disabled={busy}
-            className="rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90 disabled:opacity-50"
+            className="rounded-xl btn-primary px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90 disabled:opacity-50"
           >
             {busy ? 'Opening WhatsApp Web…' : 'Connect WhatsApp'}
           </button>

@@ -29,8 +29,12 @@ export default function EmailSettings() {
     }
   }, []);
 
+  // Refresh while the panel is open, so the status does not go stale
+  // after a backend restart (it used to fetch once on mount only).
   useEffect(() => {
     refreshStatus();
+    const timer = window.setInterval(refreshStatus, 8000);
+    return () => window.clearInterval(timer);
   }, [refreshStatus]);
 
   const configured = Boolean(status?.configured);
@@ -54,6 +58,16 @@ export default function EmailSettings() {
       </div>
       {status?.transport === 'stream' && (
         <p className="text-xs text-amber-400">Test transport — messages are composed but not delivered.</p>
+      )}
+      {configured && status?.verified === false && (
+        <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-300">
+          The account is set, but the credentials could not be verified. Check EMAIL_USER and
+          EMAIL_PASS in backend/.env (for Gmail, a 16-character app password — not the account
+          password), then restart the backend.
+        </p>
+      )}
+      {configured && status?.verified === null && (
+        <p className="text-xs text-text-3">Verifying credentials with the mail server…</p>
       )}
       {error && <p className="text-sm text-red-400">{error}</p>}
       {!configured && !error && (

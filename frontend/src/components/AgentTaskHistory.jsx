@@ -22,21 +22,28 @@ export default function AgentTaskHistory({ refreshKey }) {
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  // Refresh while the panel is open, so the list does not go stale
+  // after a task finishes while Settings is showing.
   useEffect(() => {
     let cancelled = false;
+    const load = () => {
+      listAgentTasks(10)
+        .then((list) => {
+          if (!cancelled) setTasks(list || []);
+        })
+        .catch(() => {
+          if (!cancelled) setTasks([]);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    };
     setLoading(true);
-    listAgentTasks(10)
-      .then((list) => {
-        if (!cancelled) setTasks(list || []);
-      })
-      .catch(() => {
-        if (!cancelled) setTasks([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    load();
+    const timer = window.setInterval(load, 10000);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
   }, [refreshKey]);
 
@@ -53,9 +60,11 @@ export default function AgentTaskHistory({ refreshKey }) {
   return (
     <ul className="space-y-2">
       {tasks.map((t) => {
-        // WhatsApp send outcome, when this task sent (or tried to send) one.
+        // Send outcomes, when this task sent (or tried to send) one.
         const send = t.toolResults?.send_whatsapp;
         const contact = t.toolResults?.whatsapp_contact;
+        const emailSend = t.toolResults?.send_email;
+        const emailContact = t.toolResults?.email_contact;
         return (
           <li key={t.id} className="rounded-xl border border-border bg-bg px-3 py-2">
             <div className="flex items-center gap-2">
@@ -73,6 +82,15 @@ export default function AgentTaskHistory({ refreshKey }) {
                 {' — '}
                 {send.status === 'sent' ? 'sent' : send.status === 'uncertain' ? 'sent, but not confirmed — check WhatsApp' : `not sent (${send.detail || send.status})`}
                 {send.sentAt ? ` · ${formatTime(send.sentAt)}` : ''}
+              </p>
+            )}
+            {emailSend && (
+              <p className="mt-0.5 pl-4 text-xs text-text-2">
+                Email → {emailSend.to || emailContact?.name || 'contact'}
+                {emailSend.subject ? ` — “${emailSend.subject}”` : ''}
+                {' — '}
+                {emailSend.status === 'sent' ? 'sent' : `not sent (${emailSend.detail || emailSend.status})`}
+                {emailSend.sentAt ? ` · ${formatTime(emailSend.sentAt)}` : ''}
               </p>
             )}
           </li>

@@ -26,16 +26,25 @@ function TypingIndicator() {
 
 export default function ChatWindow({ messages, status, replyMode, onPrompt, onRegenerate }) {
   const scrollRef = useRef(null);
+  const nearBottomRef = useRef(true);
+
+  // Only auto-scroll when the user is already near the bottom, so
+  // reading older history is never yanked away by a new message.
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  };
 
   // Keep the latest message in view as the conversation grows.
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    if (el && nearBottomRef.current) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [messages, status]);
 
   if (messages.length === 0 && status !== 'thinking') {
     return (
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
         <WelcomeScreen replyMode={replyMode} onPrompt={onPrompt} />
       </div>
     );
@@ -44,7 +53,7 @@ export default function ChatWindow({ messages, status, replyMode, onPrompt, onRe
   const lastAssistantIndex = messages.map((m) => m.role).lastIndexOf('assistant');
 
   return (
-    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+    <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto" role="log" aria-live="polite" aria-label="Conversation">
       <div className="mx-auto w-full max-w-3xl px-4 py-4">
         {messages.map((m, i) =>
           m.role === 'user' ? (

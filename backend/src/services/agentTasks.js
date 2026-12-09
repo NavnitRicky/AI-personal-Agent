@@ -139,9 +139,13 @@ async function loadFromSupabase(limit = 20) {
     let loaded = 0;
     for (const row of data || []) {
       if (tasks.has(row.id)) continue;
-      // A task that was running when the backend stopped can never
-      // finish — mark it failed so history is honest.
-      const status = row.status === 'running' || row.status === 'planning' || row.status === 'awaiting_approval'
+      // A task that was running or planning when the backend stopped
+      // can never finish — mark it failed so history is honest. But
+      // a task waiting for approval was PAUSED, not running: its plan
+      // and draft are persisted, and approving re-validates and
+      // re-resolves before sending, so it survives the restart and
+      // the user can still approve or reject it.
+      const status = row.status === 'running' || row.status === 'planning'
         ? 'failed'
         : row.status;
       tasks.set(row.id, {

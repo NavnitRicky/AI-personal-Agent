@@ -6,19 +6,41 @@ const path = require('path');
 
 const DATA_FILE = path.join(__dirname, '..', '..', 'data', 'history.json');
 
+// Client errors (bad input) are 400s, not 500s — the error handler
+// uses err.status when it is set.
+function clientError(message) {
+  const err = new Error(message);
+  err.status = 400;
+  return err;
+}
+
 async function readAll() {
   try {
     const raw = await fs.readFile(DATA_FILE, 'utf8');
     const data = JSON.parse(raw);
     return Array.isArray(data.conversations) ? data.conversations : [];
-  } catch {
+  } catch (err) {
+    // A missing file is normal (no chats saved yet). A corrupt file
+    // is not — log it instead of silently pretending there is no
+    // history, so it can be recovered from the file itself.
+    if (err && err.code !== 'ENOENT') {
+      // eslint-disable-next-line no-console
+      console.warn('history.json could not be read, treating history as empty:', err.message);
+    }
     return [];
   }
 }
 
+// Atomic write: write to a temp file in the same directory, then
+// rename over the real file. A crash mid-write used to leave a
+// half-written history.json that readAll() then swallowed as "no
+// history" — the rename is atomic, so readers only ever see the old
+// complete file or the new complete file.
 async function writeAll(conversations) {
   await fs.mkdir(path.dirname(DATA_FILE), { recursive: true });
-  await fs.writeFile(DATA_FILE, JSON.stringify({ conversations }, null, 2), 'utf8');
+  const tmpFile = `${DATA_FILE}.tmp-${process.pid}`;
+  await fs.writeFile(tmpFile, JSON.stringify({ conversations }, null, 2), 'utf8');
+  await fs.rename(tmpFile, DATA_FILE);
 }
 
 function cleanMessages(messages) {
@@ -49,9 +71,9 @@ async function getConversation(id) {
 }
 
 async function saveConversation({ id, title, messages }) {
-  if (!id || typeof id !== 'string') throw new Error('Conversation id is required.');
+  if (!id || typeof id !== 'string') throw clientError('Conversation id is required.');
   const cleaned = cleanMessages(messages);
-  if (!cleaned.length) throw new Error('No messages to save.');
+  if (!cleaned.length) throw clientError('No messages to save.');
   const all = await readAll();
   const now = new Date().toISOString();
   const existing = all.find((c) => c.id === id);

@@ -17,6 +17,9 @@ async function transcribe(req, res, next) {
 async function chat(req, res, next) {
   try {
     const { message, history, conversationId } = req.body || {};
+    if (!message || typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ success: false, message: 'A message is required.' });
+    }
     // Long-term memory (Supabase, approved only). Every step here is
     // best-effort: if Supabase is not configured yet, chat still works
     // exactly as before.

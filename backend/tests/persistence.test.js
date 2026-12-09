@@ -119,3 +119,44 @@ test('old rows without summary/sources still load (backwards compatible)', async
   assert.equal(restored.summary, null);
   assert.deepEqual(restored.sources, []);
 });
+
+test('restart round-trip: a task waiting for approval survives the restart', async () => {
+  rows.clear();
+  const tasks = freshTasks();
+  const task = tasks.createTask('Send Hi to Raushan on WhatsApp');
+  tasks.updateTask(task.id, {
+    status: 'awaiting_approval',
+    approvalRequired: true,
+    approvalDescription: 'Send a WhatsApp message',
+    plan: { steps: [{ tool: 'prepare_message' }, { tool: 'send_whatsapp', args: { recipient: 'Raushan', message: 'Hi' } }] },
+    toolResults: {
+      prepare_message: { draft: 'Hi' },
+      whatsapp_contact: { name: 'Raushan', phone: '+911234567890', status: 'resolved' },
+    },
+  });
+  await waitForRow(task.id);
+
+  const reloaded = freshTasks();
+  await reloaded.loadFromSupabase();
+  const restored = reloaded.getTask(task.id);
+  // The approval is NOT lost: the user can still approve or reject it.
+  assert.equal(restored.status, 'awaiting_approval');
+  assert.equal(restored.approvalRequired, true);
+  assert.equal(restored.toolResults.prepare_message.draft, 'Hi');
+  assert.equal(restored.toolResults.whatsapp_contact.phone, '+911234567890');
+  // And approving it still works after the restart.
+  assert.ok(reloaded.approveTask(task.id));
+  assert.equal(reloaded.getTask(task.id).status, 'running');
+});
+
+test('restart round-trip: a task that was running is still marked failed', async () => {
+  rows.clear();
+  const tasks = freshTasks();
+  const task = tasks.createTask('Search the web');
+  tasks.updateTask(task.id, { status: 'running' });
+  await waitForRow(task.id);
+
+  const reloaded = freshTasks();
+  await reloaded.loadFromSupabase();
+  assert.equal(reloaded.getTask(task.id).status, 'failed');
+});

@@ -50,7 +50,7 @@ export function MemorySuggestionCard({ suggestion, onApprove, onReject, onEdit }
                 type="button"
                 onClick={() => onEdit(suggestion.id, { memory_key: key, memory_value: value })}
                 disabled={!key.trim() || !value.trim()}
-                className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-violet-600 to-blue-600 px-3.5 py-1.5 text-xs font-medium text-white transition disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-full btn-primary px-3.5 py-1.5 text-xs font-medium text-white transition disabled:opacity-50"
               >
                 <Check className="h-3.5 w-3.5" /> Save &amp; remember
               </button>
@@ -77,7 +77,7 @@ export function MemorySuggestionCard({ suggestion, onApprove, onReject, onEdit }
               <button
                 type="button"
                 onClick={() => onApprove(suggestion.id)}
-                className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-violet-600 to-blue-600 px-3.5 py-1.5 text-xs font-medium text-white transition"
+                className="flex items-center gap-1.5 rounded-full btn-primary px-3.5 py-1.5 text-xs font-medium text-white transition"
               >
                 <Check className="h-3.5 w-3.5" /> Remember this
               </button>

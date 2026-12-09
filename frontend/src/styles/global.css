@@ -27,6 +27,17 @@
   --color-accent-2: #3b82f6;
   --color-accent-soft: var(--accent-soft);
 
+  /* Status colours — one source of truth so success/warning/danger
+     never drift into ad-hoc palette values across components. */
+  --color-success: #22c55e;
+  --color-warning: #f59e0b;
+  --color-danger: #ef4444;
+  --color-info: #3b82f6;
+  --color-success-soft: rgb(34 197 94 / 0.14);
+  --color-warning-soft: rgb(245 158 11 / 0.14);
+  --color-danger-soft: rgb(239 68 68 / 0.14);
+  --color-info-soft: rgb(59 130 246 / 0.14);
+
   --shadow-soft: 0 8px 30px rgb(0 0 0 / 0.12);
   --shadow-lift: 0 16px 40px rgb(0 0 0 / 0.22);
 
@@ -113,6 +124,43 @@ button {
 }
 button:disabled {
   cursor: not-allowed;
+}
+
+/*
+ * Shared primary action — the violet → blue gradient used by every
+ * primary button (New chat, Send, Approve, Save). One class instead
+ * of the same gradient utilities copy-pasted across components.
+ */
+.btn-primary {
+  background-image: linear-gradient(to right, #7c3aed, #2563eb);
+  color: #fff;
+}
+.btn-primary:hover {
+  opacity: 0.9;
+}
+.btn-primary:disabled {
+  opacity: 0.5;
+}
+
+/* Agent progress bar fill — same gradient, horizontal. */
+.progress-fill {
+  background-image: linear-gradient(to right, #a855f7, #3b82f6);
+}
+
+/* In-app toast (replaces window.alert). Slides up from the bottom
+ * and dismisses itself; errors stay a little longer. */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.mpa-toast {
+  animation: toast-in 0.22s ease-out;
 }
 
 :focus-visible {

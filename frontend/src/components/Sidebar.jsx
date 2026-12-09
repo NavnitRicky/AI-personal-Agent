@@ -98,7 +98,7 @@ function SidebarContent({
           type="button"
           onClick={onNewChat}
           title="New chat"
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-3 py-2.5 text-sm font-semibold text-white shadow-md shadow-violet-600/25 transition hover:opacity-90 active:scale-[0.98]"
+          className="flex w-full items-center justify-center gap-2 rounded-xl btn-primary px-3 py-2.5 text-sm font-semibold text-white shadow-md shadow-violet-600/25 transition hover:opacity-90 active:scale-[0.98]"
         >
           <Plus className="h-4 w-4" />
           {!collapsed && 'New chat'}
@@ -157,7 +157,16 @@ function SidebarContent({
                 {items.map((c) => (
                   <div
                     key={c.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Open chat: ${c.title}`}
                     onClick={() => onOpen(c.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onOpen(c.id);
+                      }
+                    }}
                     className={`group flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 transition ${
                       c.id === currentId ? 'bg-panel-2' : 'hover:bg-panel-2/70'
                     }`}
@@ -179,7 +188,7 @@ function SidebarContent({
                         e.stopPropagation();
                         onDelete(c.id, c.title);
                       }}
-                      className="rounded p-1 text-text-3 opacity-0 transition hover:bg-bg hover:text-red-400 group-hover:opacity-100"
+                      className="rounded p-1 text-text-3 opacity-0 transition hover:bg-bg hover:text-red-400 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
