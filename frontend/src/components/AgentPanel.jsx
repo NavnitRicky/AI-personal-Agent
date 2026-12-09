@@ -128,18 +128,22 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
         : 100;
 
   return (
-    <div className="mx-3 mb-3 overflow-hidden rounded-2xl border border-border bg-panel shadow-lg md:mx-5">
+    <div className="card mx-3 mb-3 overflow-hidden rounded-2xl border border-border md:mx-5">
       {/* Header: task name + status + cancel/close */}
-      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-        {active ? (
-          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-violet-300" />
-        ) : awaiting ? (
-          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
-        ) : done ? (
-          <Check className="h-4 w-4 shrink-0 text-green-400" />
-        ) : (
-          <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
-        )}
+      <div className="flex items-center gap-3 border-b border-border px-4 py-3">
+        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+          active ? 'bg-violet-500/15 text-violet-300' : awaiting ? 'bg-amber-500/15 text-amber-400' : done ? 'bg-green-500/15 text-green-400' : 'bg-red-500/15 text-red-400'
+        }`}>
+          {active ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : awaiting ? (
+            <ShieldAlert className="h-4 w-4" />
+          ) : done ? (
+            <Check className="h-4 w-4" />
+          ) : (
+            <AlertTriangle className="h-4 w-4" />
+          )}
+        </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold text-text">Agent task</p>
           <p className="truncate text-xs text-text-3">{task.instruction}</p>
@@ -207,11 +211,11 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
 
       {/* Approval card — shows the full draft before any decision */}
       {awaiting && (
-        <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-3">
-          <p className="flex items-center gap-2 text-sm font-semibold text-amber-300">
-            <ShieldAlert className="h-4 w-4" /> Approval needed
+        <div className="border-b border-amber-500/30 bg-amber-500/[0.07] px-4 py-4">
+          <p className="flex items-center gap-2 text-base font-semibold text-amber-300">
+            <ShieldAlert className="h-5 w-5" /> Approval needed
           </p>
-          <p className="mt-1 text-sm leading-relaxed text-text">
+          <p className="mt-1.5 text-sm leading-relaxed text-text">
             {task.approvalDescription || 'This task wants to do something that needs your permission.'}
           </p>
           {task.errorMessage && (
@@ -327,9 +331,9 @@ export default function AgentPanel({ task, onCancel, onApprove, onReject, onClos
                 </p>
               )}
               {approval && approval.draft ? (
-                <div className="mt-3 rounded-xl border border-border bg-panel px-3 py-2">
-                  <p className="text-xs font-semibold text-text-2">Draft message</p>
-                  <div className="mt-1 text-sm leading-relaxed break-words whitespace-pre-wrap text-text">
+                <div className="mt-3 rounded-xl border border-border bg-panel-2/70 px-3.5 py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-text-3">Draft message</p>
+                  <div className="mt-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-text">
                     <MarkdownText text={approval.draft} />
                   </div>
                 </div>

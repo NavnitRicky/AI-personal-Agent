@@ -147,6 +147,68 @@ button:disabled {
   background-image: linear-gradient(to right, #a855f7, #3b82f6);
 }
 
+/* --- Premium visual language -------------------------------------- */
+/* Gradient text for hero headings — violet into blue, the app's
+   accent pair. Used sparingly (one phrase per screen, never whole
+   paragraphs). */
+.text-gradient {
+  background-image: linear-gradient(to right, #a78bfa, #60a5fa);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Ambient glow: a soft radial light behind a hero or a panel. The
+   element is absolutely positioned inside a relative parent and
+   never intercepts clicks. Keep opacity low — the glow should be
+   felt, not seen. */
+.ambient-glow {
+  pointer-events: none;
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(70px);
+  background: radial-gradient(closest-side, rgb(139 92 246 / 0.22), rgb(59 130 246 / 0.1) 55%, transparent 75%);
+}
+
+/* Refined card: panel surface, a hairline border, a faint top
+   highlight so the card reads as lit from above, and a soft shadow. */
+.card {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.05),
+    0 8px 30px rgb(0 0 0 / 0.12);
+}
+.dark .card {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.06),
+    0 12px 36px rgb(0 0 0 / 0.45);
+}
+
+/* Composer focus glow: a soft violet ring when the user is typing,
+   so the input feels alive without shouting. */
+.composer-shell {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.composer-shell:focus-within {
+  border-color: rgb(139 92 246 / 0.55);
+  box-shadow:
+    0 0 0 3px rgb(139 92 246 / 0.14),
+    0 16px 40px rgb(0 0 0 / 0.22);
+}
+
+/* Voice orb halo: a slow-breathing glow behind the orb while the
+   voice screen is listening. */
+@keyframes halo-pulse {
+  0%, 100% { opacity: 0.5; transform: scale(1); }
+  50% { opacity: 0.85; transform: scale(1.06); }
+}
+.orb-halo {
+  animation: halo-pulse 3.2s ease-in-out infinite;
+  background: radial-gradient(closest-side, rgb(139 92 246 / 0.35), rgb(59 130 246 / 0.14) 55%, transparent 75%);
+  filter: blur(28px);
+}
+
 /* In-app toast (replaces window.alert). Slides up from the bottom
  * and dismisses itself; errors stay a little longer. */
 @keyframes toast-in {

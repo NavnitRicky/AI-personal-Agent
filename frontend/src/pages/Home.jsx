@@ -673,8 +673,9 @@ export default function Home() {
             <Menu className="h-5 w-5" />
           </button>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-semibold">{currentTitle}</p>
-            <p className="truncate text-xs text-text-3">
+            <p className="truncate text-[15px] font-semibold tracking-tight">{currentTitle}</p>
+            <p className="flex items-center gap-1.5 truncate text-xs text-text-3">
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${backendOnline ? 'bg-green-400' : 'bg-red-400'}`} />
               {backendOnline ? 'Groq · openai/gpt-oss-120b' : 'Backend offline'}
             </p>
           </div>

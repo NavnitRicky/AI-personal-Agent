@@ -53,8 +53,10 @@ export default function ChatWindow({ messages, status, replyMode, onPrompt, onRe
   const lastAssistantIndex = messages.map((m) => m.role).lastIndexOf('assistant');
 
   return (
-    <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto" role="log" aria-live="polite" aria-label="Conversation">
-      <div className="mx-auto w-full max-w-3xl px-4 py-4">
+    <div ref={scrollRef} onScroll={handleScroll} className="relative min-h-0 flex-1 overflow-y-auto" role="log" aria-live="polite" aria-label="Conversation">
+      {/* Faint ambient light at the top of the conversation. */}
+      <div aria-hidden className="ambient-glow absolute left-1/2 top-0 z-0 h-40 w-[36rem] max-w-full -translate-x-1/2 opacity-70" />
+      <div className="relative z-10 mx-auto w-full max-w-3xl px-4 py-4">
         {messages.map((m, i) =>
           m.role === 'user' ? (
             <motion.div key={i} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>

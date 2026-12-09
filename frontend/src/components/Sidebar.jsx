@@ -62,7 +62,7 @@ function SidebarContent({
     <div className="flex h-full flex-col bg-sidebar">
       {/* Logo + assistant name */}
       <div className="flex items-center gap-3 px-4 pt-4 pb-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-blue-500 text-white shadow-lg shadow-violet-500/25">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-blue-500 text-white shadow-lg shadow-violet-500/40 ring-1 ring-white/15">
           <Sparkles className="h-5 w-5" />
         </div>
         {!collapsed && (
@@ -167,10 +167,13 @@ function SidebarContent({
                         onOpen(c.id);
                       }
                     }}
-                    className={`group flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 transition ${
+                    className={`group relative flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 transition ${
                       c.id === currentId ? 'bg-panel-2' : 'hover:bg-panel-2/70'
                     }`}
                   >
+                    {c.id === currentId && (
+                      <span aria-hidden className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-gradient-to-b from-violet-500 to-blue-500" />
+                    )}
                     <MessageSquare
                       className={`h-4 w-4 shrink-0 ${c.id === currentId ? 'text-accent' : 'text-text-3'}`}
                     />

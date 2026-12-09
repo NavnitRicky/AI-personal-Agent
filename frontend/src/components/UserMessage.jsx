@@ -24,8 +24,8 @@ export default function UserMessage({ text, createdAt }) {
   };
 
   return (
-    <div className="group flex flex-col items-end gap-1 py-2">
-      <div className="max-w-[85%] rounded-3xl rounded-br-lg btn-primary px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-white shadow-md shadow-violet-600/20 md:max-w-[75%]">
+    <div className="group flex flex-col items-end gap-1 py-2.5">
+      <div className="max-w-[85%] rounded-3xl rounded-br-lg btn-primary px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-white shadow-md shadow-violet-600/25 ring-1 ring-white/10 md:max-w-[75%]">
         {text}
       </div>
       <div className="flex items-center gap-2 pr-1">

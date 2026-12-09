@@ -90,7 +90,7 @@ export default function Composer({
         </div>
 
         {/* Input box */}
-        <div className="flex items-end gap-2 rounded-3xl border border-border bg-input p-2 shadow-soft transition focus-within:border-violet-500/60 focus-within:shadow-lift">
+        <div className="composer-shell flex items-end gap-2 rounded-3xl border border-border bg-input p-2 shadow-soft">
           <VoiceButton isRecording={isRecording} isBusy={micBusy} onPress={onPress} onRelease={onRelease} />
           <textarea
             ref={textareaRef}

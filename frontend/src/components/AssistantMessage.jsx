@@ -25,12 +25,12 @@ export default function AssistantMessage({ text, createdAt, isLast, onRegenerate
   };
 
   return (
-    <div className="group flex gap-3 py-2">
-      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 to-blue-500 text-white shadow-md shadow-violet-500/20">
+    <div className="group flex gap-3 py-2.5">
+      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 to-blue-500 text-white shadow-md shadow-violet-500/30 ring-1 ring-white/15">
         <Sparkles className="h-4 w-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="max-w-full rounded-3xl rounded-tl-lg bg-bubble-ai px-4 py-3 text-[15px] leading-relaxed break-words text-text md:max-w-[85%]">
+        <div className="max-w-full rounded-3xl rounded-tl-lg border border-border/70 bg-bubble-ai px-4 py-3 text-[15px] leading-relaxed break-words text-text shadow-sm md:max-w-[85%]">
           <MarkdownText text={text} />
         </div>
         <div className="flex items-center gap-1 pt-1">

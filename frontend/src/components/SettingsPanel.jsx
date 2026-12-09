@@ -25,9 +25,11 @@ import EmailSettings from './EmailSettings.jsx';
 // really deletes every saved chat through the backend API.
 function Section({ icon: Icon, title, children }) {
   return (
-    <section className="border-b border-border px-5 py-5 last:border-b-0">
-      <h3 className="flex items-center gap-2 text-sm font-semibold text-text">
-        <Icon className="h-4 w-4 text-accent" />
+    <section className="border-b border-border px-5 py-6 last:border-b-0">
+      <h3 className="flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-text-2">
+        <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-accent-soft text-accent">
+          <Icon className="h-3.5 w-3.5" />
+        </span>
         {title}
       </h3>
       <div className="mt-4 space-y-4">{children}</div>

@@ -60,23 +60,29 @@ export default function VoiceView({
             </button>
           </div>
 
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 px-4 pb-10">
-            <VoiceOrb level={audioLevel} active={isRecording || status === 'listening'} />
+          <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-6 px-4 pb-10">
+            <div className="relative">
+              {/* Breathing halo behind the orb while listening. */}
+              <div aria-hidden className="orb-halo pointer-events-none absolute left-1/2 top-1/2 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full" />
+              <div className="relative">
+                <VoiceOrb level={audioLevel} active={isRecording || status === 'listening'} />
+              </div>
+            </div>
 
-            <p className="text-center text-lg font-medium text-text">
+            <p className="relative text-center text-xl font-semibold tracking-tight text-text md:text-2xl">
               {STATE_TEXT[effectiveStatus] || 'Ready'}
             </p>
 
             {(lastUserText || lastAssistantText) && (
-              <div className="w-full max-w-xl space-y-3 text-center">
+              <div className="relative w-full max-w-xl space-y-3 text-center">
                 {lastUserText && (
-                  <p className="text-sm leading-relaxed text-text-2">
+                  <p className="rounded-2xl border border-border bg-panel/80 px-4 py-3 text-sm leading-relaxed text-text-2">
                     <span className="font-semibold text-text">You: </span>
                     {lastUserText}
                   </p>
                 )}
                 {lastAssistantText && (
-                  <div className="text-left text-[15px] leading-relaxed text-text">
+                  <div className="rounded-2xl border border-border bg-panel/80 px-4 py-3 text-left text-[15px] leading-relaxed text-text">
                     <MarkdownText text={lastAssistantText} />
                   </div>
                 )}
