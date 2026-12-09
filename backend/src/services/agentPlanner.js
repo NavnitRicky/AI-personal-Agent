@@ -122,16 +122,43 @@ function deriveSearchQuery(instruction) {
 function extractRecipient(text) {
   const t = text || '';
   const verb = t.match(/\b(?:send|message|tell|text)\b\s+(?:a\s+)?(?:whatsapp\s+message\s*)?(?:to\s+)?/i);
+  let verbName = '';
+  let verbNameEnd = -1;
   if (verb) {
     const rest = t.slice(verb.index + verb[0].length);
     const name = rest.match(/^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/);
     // "WhatsApp" itself is never a contact: "Send a WhatsApp
     // message" with nobody named must yield no recipient (the rules
     // planner then asks who it is for) instead of "Whats".
-    if (name && name[1].trim().toLowerCase() !== 'whatsapp') return name[1].trim();
+    if (name && name[1].trim().toLowerCase() !== 'whatsapp') {
+      verbName = name[1].trim();
+      verbNameEnd = verb.index + verb[0].length + name[0].length;
+    }
   }
   const prep = t.match(/\b(?:for|to)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/);
-  if (prep) return prep[1].trim();
+  if (prep) {
+    // "Send Hi, how are you? to Nav" — the word after the verb is the
+    // message, not the name; the recipient is the name after
+    // "to"/"for". But "Send Raushan a message ..." still names
+    // Raushan first, so only prefer the prep name when the verb name
+    // is followed by message text rather than "a message"/"that".
+    if (!verbName) return prep[1].trim();
+    const afterVerbName = t.slice(verbNameEnd);
+    const followsMessageIntro = /^\s+(a\s+message|a\s+whatsapp\s+message|that\b)/i.test(afterVerbName);
+    if (prep.index > verbNameEnd && !followsMessageIntro) return prep[1].trim();
+    return verbName;
+  }
+  if (verbName) {
+    // A greeting after the verb is message text, not a name:
+    // "Send Hi, how are you? to my test contact" names nobody, so
+    // return '' and let the chat brain ask who it is for.
+    const firstWord = verbName.split(/\s+/)[0].toLowerCase();
+    const afterVerbName = t.slice(verbNameEnd);
+    const isGreetingText =
+      (firstWord === 'hi' || firstWord === 'hello' || firstWord === 'hey') &&
+      (/^[\s]*[,?!]/.test(afterVerbName) || /^\s+to\s+[a-z]/.test(afterVerbName));
+    if (!isGreetingText) return verbName;
+  }
   const phone = t.match(/\+?\d[\d\s\-()]{7,}\d/);
   if (phone) return phone[0].trim();
   return '';
@@ -144,11 +171,34 @@ function extractRecipient(text) {
 // text (then the draft from prepare_message is used instead).
 function extractMessageText(text) {
   const t = (text || '').trim();
-  let m = t.match(/\bsaying\s+["“](.+?)["”]\s*[.!?]?\s*$/i) || t.match(/\bsaying\s+(.+?)\s*[.!?]?\s*$/i);
+  // "The message is: Hi, how are you?" — the explicit phrasing wins
+  // over every other rule below. The text after the colon IS the
+  // message, punctuation included, so nothing is stripped off the
+  // end (the question mark in "how are you?" belongs to the message).
+  let m = t.match(/the message is:\s*(.+)\s*$/i);
+  if (m) return m[1].replace(/^["“]|["”]$/g, '').trim();
+  m = t.match(/\bsaying\s+["“](.+?)["”]\s*[.!?]?\s*$/i) || t.match(/\bsaying\s+(.+?)\s*[.!?]?\s*$/i);
   if (m) return m[1].replace(/^["“]|["”]$/g, '').trim();
   m = t.match(/\bthat\s+(.+?)\s*[.!?]?\s*$/i);
   if (m) return m[1].trim();
-  m = t.match(/^(?:please\s+)?(?:send|message|tell|text)\s+(?:a\s+)?(?:whatsapp\s+message\s*)?(?:to\s+)?(?!(?:whatsapp)\b)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+(?:a\s+message\s+)?(?:saying\s+)?(.+?)\s*[.!?]?\s*$/i);
+  // "Send Hi, how are you? to Nav" — the message comes before
+  // "to <Name>". The catch-all below used to swallow the name slot
+  // (its /i flag lets [A-Z] match lowercase), so it returned the tail
+  // of the instruction instead of the message. The name after
+  // "to"/"for" must start with a real capital letter — the /i flag
+  // would also match a lowercase word, so it is checked by hand.
+  m = t.match(/^(?:please\s+)?(?:send|message|tell|text)\s+(.+?)\s+(?:to|for)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?:\s+(?:on|via|through)\s+whatsapp)?\s*[.!?]?\s*$/i);
+  if (m) {
+    const middle = m[1].trim();
+    const nameStartsUpper = m[2][0] === m[2][0].toUpperCase();
+    const isGeneric = /^(a\s+)?(whatsapp\s+)?(message|note|text|mail|email)$/i.test(middle);
+    if (nameStartsUpper && !isGeneric) return middle.replace(/^["“]|["”]$/g, '').trim();
+  }
+  // Last resort. No /i flag here on purpose: with it, [A-Z] also
+  // matches lowercase, so "Send a message to Nav on WhatsApp" came
+  // back as "Nav on WhatsApp". The verbs are spelled in both cases
+  // instead, and the name slot only matches a real capital letter.
+  m = t.match(/^(?:please\s+)?(?:[Ss]end|[Mm]essage|[Tt]ell|[Tt]ext)\s+(?:a\s+)?(?:[Ww]hatsapp\s+[Mm]essage\s*)?(?:to\s+)?(?![Ww]hatsapp\b)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+(?:a\s+[Mm]essage\s+)?(?:[Ss]aying\s+)?(.+?)\s*[.!?]?\s*$/);
   if (m) return m[1].replace(/^["“]|["”]$/g, '').trim();
   return '';
 }

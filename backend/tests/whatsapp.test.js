@@ -332,6 +332,33 @@ test('extractors never treat the word WhatsApp as the recipient or the message',
   assert.equal(ruleBasedPlan('Send a WhatsApp message').kind, 'answer');
 });
 
+test('extractors handle "Send <message> to <Name>" word order (audit 2026-12-09)', () => {
+  // The acceptance phrasing used to plan a send to "Hi" with an
+  // empty message: the first capitalised word after "Send" was taken
+  // as the name. The recipient is the name after "to"/"for", and the
+  // message is the text before it.
+  assert.equal(extractRecipient('Send Hi, how are you? to Nav on WhatsApp.'), 'Nav');
+  assert.equal(extractMessageText('Send Hi, how are you? to Nav on WhatsApp.'), 'Hi, how are you?');
+  assert.equal(extractRecipient('Send Hi to Sudh Bhoj on WhatsApp.'), 'Sudh Bhoj');
+  assert.equal(extractMessageText('Send Hi to Sudh Bhoj on WhatsApp.'), 'Hi');
+  // "The message is: X" is explicit: the message is X, not the tail
+  // of the instruction. Before the fix the plan carried the garbled
+  // "Nav through WhatsApp. The message is: Hi, how are you".
+  assert.equal(extractRecipient('Send a message to Nav through WhatsApp. The message is: Hi, how are you?'), 'Nav');
+  assert.equal(extractMessageText('Send a message to Nav through WhatsApp. The message is: Hi, how are you?'), 'Hi, how are you?');
+  // A greeting with nobody named is not a recipient: the planner
+  // asks who it is for instead of planning a send to "Hi".
+  assert.equal(extractRecipient('Send Hi, how are you? to my test contact on WhatsApp.'), '');
+  assert.equal(ruleBasedPlan('Send Hi, how are you? to my test contact on WhatsApp.').kind, 'answer');
+  // The full acceptance command plans with the right recipient and
+  // the exact message.
+  const plan = ruleBasedPlan('Send Hi, how are you? to Nav on WhatsApp.');
+  assert.equal(plan.kind, 'send_whatsapp');
+  assert.equal(plan.steps[1].tool, 'send_whatsapp');
+  assert.equal(plan.steps[1].args.recipient, 'Nav');
+  assert.equal(plan.steps[1].args.message, 'Hi, how are you?');
+});
+
 test('isWhatsAppSendIntent is false for email — email keeps its old behaviour', () => {
   assert.equal(isWhatsAppSendIntent('Send an email to the team saying the meeting moved to 3 PM'), false);
   assert.equal(isWhatsAppSendIntent('Send Raushan a WhatsApp message saying Hi'), true);
