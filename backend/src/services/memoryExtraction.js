@@ -9,8 +9,7 @@
 // - No sensitive data (passwords, keys, OTPs, secrets) — ever.
 // - No temporary information ("remind me in 10 minutes" is not a memory).
 // - At most one candidate per exchange, or none.
-const { GROQ_API_KEY, requireApiKey } = require('../config/groq');
-const { groqChat } = require('./groqClient');
+const { getProvider } = require('../providers');
 const { isSensitive } = require('./memoryService');
 
 const CATEGORIES = ['personal', 'preference', 'routine', 'instruction', 'context'];
@@ -48,11 +47,7 @@ function parseCandidateJson(text) {
 // or null. Returns null (never throws) when Groq is not configured or
 // the extraction call fails — chat must never break because of this.
 async function extractCandidate(userMessage, assistantReply, existingMemories = []) {
-  try {
-    requireApiKey();
-  } catch {
-    return null;
-  }
+  if (!getProvider().isConfigured()) return null;
   const existingList = (existingMemories || [])
     .filter((m) => m.status !== 'rejected')
     .map((m) => `- [${m.category}] ${m.memory_key}: ${m.memory_value}`)
@@ -69,7 +64,7 @@ async function extractCandidate(userMessage, assistantReply, existingMemories = 
     '- If the user says "remember that ...", that is a memory request — extract it.',
   ].join('\n');
   const userPrompt = [
-    existingList ? `Already remembered (do NOT propose these again):\n${existingList}` : 'Nothing remembered yet.',
+    existingList ? `Already remembered (do NOT propose the same value again; BUT if the user now states a DIFFERENT value for the same thing, DO propose the new value so they can confirm the change):\n${existingList}` : 'Nothing remembered yet.',
     `User: ${userMessage}`,
     `Assistant: ${assistantReply}`,
   ].join('\n\n');
@@ -78,7 +73,7 @@ async function extractCandidate(userMessage, assistantReply, existingMemories = 
     // 30s timeout + 1 transient-only retry (groqClient.js). Any
     // failure still returns null — chat must never break because of
     // extraction.
-    const data = await groqChat({
+    const { content } = await getProvider().chat({
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
@@ -88,7 +83,6 @@ async function extractCandidate(userMessage, assistantReply, existingMemories = 
       timeoutMs: 30000,
       retries: 1,
     });
-    const content = data.choices?.[0]?.message?.content?.trim() || '';
     const parsed = parseCandidateJson(content);
     if (!parsed || !parsed.found) return null;
     if (!CATEGORIES.includes(parsed.category)) return null;

@@ -41,33 +41,51 @@ function tokenSetMatches(token, set) {
 }
 
 // Score one approved memory against the user's message (0 = unrelated).
-function scoreMemory(memory, queryTokens) {
+// Signals, strongest first: exact phrase in key/value, key-token
+// overlap (the key is what the memory is about), value-token overlap,
+// coverage (fraction of the query explained), importance, recency
+// decay. Still keyword retrieval — no embeddings, no paid service —
+// but ranked so the most relevant memory wins, not just any match.
+function scoreMemory(memory, queryTokens, queryText = '') {
   if (!queryTokens.length) return 0;
   const keyTokens = new Set(tokenize(memory.memory_key));
   const valueTokens = new Set(tokenize(memory.memory_value));
+  const uniqueQuery = [...new Set(queryTokens)];
   let overlap = 0;
-  for (const token of new Set(queryTokens)) {
-    if (tokenSetMatches(token, keyTokens)) overlap += 2; // the key is what the memory is about
-    else if (tokenSetMatches(token, valueTokens)) overlap += 1;
+  let matched = 0;
+  for (const token of uniqueQuery) {
+    if (tokenSetMatches(token, keyTokens)) { overlap += 2; matched += 1; }
+    else if (tokenSetMatches(token, valueTokens)) { overlap += 1; matched += 1; }
   }
   if (overlap === 0) return 0;
+  const coverage = matched / uniqueQuery.length;
+  let phraseBonus = 0;
+  const q = (queryText || '').toLowerCase().trim();
+  if (q.length >= 8) {
+    if ((memory.memory_key || '').toLowerCase().includes(q)) phraseBonus = 4;
+    else if ((memory.memory_value || '').toLowerCase().includes(q)) phraseBonus = 2;
+  }
   const importance = IMPORTANCE_WEIGHT[memory.importance] || 1;
-  // Slight recency boost: memories updated in the last 7 days count a bit more.
-  const ageDays = (Date.now() - new Date(memory.updated_at || memory.created_at).getTime()) / 86400000;
-  const recency = ageDays <= 7 ? 1.2 : 1;
-  return overlap * importance * recency;
+  // Smooth recency decay: today 1.2x, fading to 1x over ~30 days.
+  const ageMs = Date.now() - new Date(memory.updated_at || memory.created_at).getTime();
+  const ageDays = Number.isFinite(ageMs) ? Math.max(0, ageMs / 86400000) : 30;
+  const recency = 1 + 0.2 * Math.exp(-ageDays / 10);
+  return (overlap + phraseBonus) * (0.7 + 0.6 * coverage) * importance * recency;
 }
 
 // Rank approved memories for a query; returns at most `limit`, best first.
-function rankMemories(memories, query, limit = 5) {
+function rankMemoriesWithScores(memories, query, limit = 5) {
   const queryTokens = tokenize(query);
   return (memories || [])
     .filter((m) => m.status === 'approved')
-    .map((m) => ({ memory: m, score: scoreMemory(m, queryTokens) }))
+    .map((m) => ({ memory: m, score: scoreMemory(m, queryTokens, query) }))
     .filter((r) => r.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
-    .map((r) => r.memory);
+    .slice(0, limit);
+}
+
+function rankMemories(memories, query, limit = 5) {
+  return rankMemoriesWithScores(memories, query, limit).map((r) => r.memory);
 }
 
 // Format ranked memories as a compact system-prompt block, capped so
@@ -80,4 +98,4 @@ function formatMemoriesForPrompt(memories, maxChars = 1200) {
   return text;
 }
 
-module.exports = { tokenize, tokensMatch, scoreMemory, rankMemories, formatMemoriesForPrompt };
+module.exports = { tokenize, tokensMatch, scoreMemory, rankMemories, rankMemoriesWithScores, formatMemoriesForPrompt };

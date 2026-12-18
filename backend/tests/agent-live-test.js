@@ -8,11 +8,31 @@
 // summaries use the structured fallback — still real results, marked
 // degraded. With a Groq key, the AI planner and AI summaries run.
 const API = process.env.AGENT_TEST_API || 'http://localhost:5001';
+// Phase 3: the API requires an account. Set AGENT_TEST_EMAIL /
+// AGENT_TEST_PASSWORD for an existing account, or the script
+// registers a throwaway one (only sensible against a test backend).
+let authToken = process.env.AGENT_TEST_TOKEN || '';
+async function ensureAuth() {
+  if (authToken) return;
+  const email = process.env.AGENT_TEST_EMAIL || 'agent-live-test@example.com';
+  const password = process.env.AGENT_TEST_PASSWORD || 'agent-live-test-1';
+  for (const path of ['/api/auth/login', '/api/auth/register']) {
+    const res = await fetch(`${API}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, name: 'Agent Live Test' }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.token) { authToken = data.token; return; }
+  }
+  throw new Error('Could not sign in for the live test — set AGENT_TEST_EMAIL/AGENT_TEST_PASSWORD.');
+}
 
 async function post(path, body) {
+  await ensureAuth();
   const res = await fetch(`${API}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
     body: JSON.stringify(body || {}),
   });
   const data = await res.json().catch(() => ({}));
@@ -21,7 +41,8 @@ async function post(path, body) {
 }
 
 async function get(path) {
-  const res = await fetch(`${API}${path}`);
+  await ensureAuth();
+  const res = await fetch(`${API}${path}`, { headers: { Authorization: `Bearer ${authToken}` } });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`${path} -> ${res.status}: ${data.message || 'failed'}`);
   return data;

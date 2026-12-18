@@ -163,23 +163,95 @@ test('extractUrls finds http(s) links', () => {
 });
 
 // --- Tool registry ---
-test('tool registry lists the Stage 4 tools, all read-only except the two send tools', () => {
+test('tool registry lists the tools, all read-only except the gated send/manage tools (Phase 2 email tools added)', () => {
   const names = listTools().map((t) => t.name).sort();
+  // Legitimate update in Phase 5: the registry grows by exactly
+  // the 18 Instagram/YouTube tools (13 read-only + 5 gated).
+  // Legitimate update in Phase 6: +13 developer tools (7 read-only
+  // + 6 gated edits/commands/git writes).
+  // Legitimate update in Phase 7: +11 document tools (7 read-only
+  // list/search/read/summarise/ask/compare/extract + 4 gated
+  // delete/move/rename/create).
   assert.deepEqual(names, [
+    'ask_documents',
     'browser_extract',
     'browser_open',
     'browser_search',
+    'cancel_calendar_event',
+    'compare_documents',
+    'complete_reminder',
+    'complete_task',
+    'create_calendar_event',
+    'create_document',
+    'create_reminder',
+    'create_task',
+    'delete_document',
+    'delete_reminder',
+    'delete_task',
+    'dev_analyse_project',
+    'dev_apply_edit',
+    'dev_code_assist',
+    'dev_create_file',
+    'dev_git_branch',
+    'dev_git_commit',
+    'dev_git_diff',
+    'dev_git_log',
+    'dev_git_push',
+    'dev_git_status',
+    'dev_read_file',
+    'dev_run_command',
+    'dev_search_code',
+    'draft_comment',
+    'extract_document_info',
+    'generate_caption',
+    'generate_content_ideas',
+    'generate_hashtags',
+    'generate_youtube_metadata',
+    'instagram_account',
+    'instagram_insights',
+    'instagram_media',
+    'instagram_performance',
+    'list_calendar_events',
+    'list_documents',
+    'list_memories',
+    'list_reminders',
+    'list_tasks',
+    'manage_email',
+    'move_document',
+    'post_instagram_comment',
     'prepare_message',
+    'publish_instagram',
+    'read_document',
+    'read_email',
+    'rename_document',
     'resolve_whatsapp_contact',
+    'search_calendar_events',
+    'search_documents',
+    'search_email',
     'send_email',
     'send_whatsapp',
+    'set_youtube_thumbnail',
+    'summarise_document',
+    'summarize_email',
     'summarize_results',
+    'today_agenda',
+    'update_calendar_event',
+    'update_reminder',
+    'update_task',
+    'update_youtube_metadata',
+    'upload_youtube_video',
     'web_search',
+    'youtube_analytics',
+    'youtube_channel',
+    'youtube_performance',
+    'youtube_videos',
   ]);
-  // Every tool is read-only except send_whatsapp and send_email,
-  // the two actions that change the world — and they only ever run
-  // after explicit approval.
-  const gated = ['send_email', 'send_whatsapp'];
+  // Every tool is read-only except the gated actions that change
+  // the world (Phase 2 added manage_email; Phase 4 added the
+  // calendar/reminder/task mutations; Phase 5 added Instagram
+  // publish/comment + YouTube upload/metadata/thumbnail) — they
+  // only ever run after explicit approval.
+  const gated = ['cancel_calendar_event', 'complete_reminder', 'complete_task', 'create_calendar_event', 'create_reminder', 'create_task', 'create_document', 'delete_document', 'delete_reminder', 'delete_task', 'dev_apply_edit', 'dev_create_file', 'dev_git_branch', 'dev_git_commit', 'dev_git_push', 'dev_run_command', 'manage_email', 'move_document', 'post_instagram_comment', 'publish_instagram', 'rename_document', 'send_email', 'send_whatsapp', 'set_youtube_thumbnail', 'update_calendar_event', 'update_reminder', 'update_task', 'update_youtube_metadata', 'upload_youtube_video'];
   assert.ok(listTools().filter((t) => !gated.includes(t.name)).every((t) => t.readOnly === true));
   for (const name of gated) {
     assert.equal(listTools().find((t) => t.name === name).readOnly, false);

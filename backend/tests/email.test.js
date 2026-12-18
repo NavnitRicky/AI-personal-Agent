@@ -125,13 +125,22 @@ test('send_email is registered as a gated, non-readOnly tool', () => {
   assert.ok(tool);
   assert.equal(tool.readOnly, false);
   assert.equal(tool.needsApproval, true);
-  // The only non-readOnly tools are the two send tools.
+  // The only non-readOnly tools are the gated send/manage tools
+  // (Phase 2 added manage_email; Phase 4 added calendar/reminder/
+  // task mutations; Phase 5 added Instagram publish/comment and
+  // YouTube upload/metadata/thumbnail; all reading stays read-only).
+  // Legitimate update in Phase 5: the expected gated list grows by
+  // exactly the five new consequential social tools.
+  // Legitimate update in Phase 6: +6 gated developer tools
+  // (edit/create file, run command, git commit/push/branch).
+  // Legitimate update in Phase 7: +4 gated document tools
+  // (delete/move/rename/create document).
   const { TOOLS } = require('../src/services/agentTools');
   const gated = Object.entries(TOOLS)
     .filter(([, t]) => !t.readOnly)
     .map(([name]) => name)
     .sort();
-  assert.deepEqual(gated, ['send_email', 'send_whatsapp']);
+  assert.deepEqual(gated, ['cancel_calendar_event', 'complete_reminder', 'complete_task', 'create_calendar_event', 'create_document', 'create_reminder', 'create_task', 'delete_document', 'delete_reminder', 'delete_task', 'dev_apply_edit', 'dev_create_file', 'dev_git_branch', 'dev_git_commit', 'dev_git_push', 'dev_run_command', 'manage_email', 'move_document', 'post_instagram_comment', 'publish_instagram', 'rename_document', 'send_email', 'send_whatsapp', 'set_youtube_thumbnail', 'update_calendar_event', 'update_reminder', 'update_task', 'update_youtube_metadata', 'upload_youtube_video']);
 });
 
 test('send_email refuses to run without approval', async () => {

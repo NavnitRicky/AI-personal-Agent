@@ -6,6 +6,13 @@
 // Memories live in the public.memories table — see
 // backend/supabase/migrations/001_create_memories.sql (run it once in
 // the Supabase SQL Editor). The service-role key stays on the server.
+//
+// Phase 3 account isolation: every function takes the account's
+// Supabase owner id (req.user.supabaseOwnerId — the first account
+// inherited the legacy memory owner id, later accounts have their
+// own) and every query filters on it, so one account can never read
+// or modify another's memories. The legacy default only serves
+// internal callers and older tests.
 const { getSupabase, OWNER_ID } = require('../config/supabase');
 const { tokenize, tokensMatch } = require('./memoryRetrieval');
 
@@ -27,6 +34,12 @@ const SENSITIVE_PATTERNS = [
   /\b\d{4}[- ]\d{4}[- ]\d{4}[- ]\d{4}\b/,
 ];
 
+function validationError(message) {
+  const err = new Error(message);
+  err.status = 400;
+  return err;
+}
+
 function isSensitive(text) {
   return SENSITIVE_PATTERNS.some((re) => re.test(text || ''));
 }
@@ -41,6 +54,9 @@ function cleanRow(row) {
     source: row.source,
     status: row.status,
     importance: row.importance,
+    // Source tracking (migration 003; null until it is run).
+    source_conversation_id: row.source_conversation_id || null,
+    source_excerpt: row.source_excerpt || null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -64,12 +80,12 @@ function isNoRow(error) {
   return error && error.code === 'PGRST116';
 }
 
-async function listMemories({ category, status, search, limit = 100 } = {}) {
+async function listMemories({ category, status, search, limit = 100, ownerId = OWNER_ID } = {}) {
   const supabase = getSupabase();
   let query = supabase
     .from('memories')
     .select('*')
-    .eq('user_id', OWNER_ID)
+    .eq('user_id', ownerId)
     .order('created_at', { ascending: false })
     .limit(Math.min(Math.max(limit, 1), 200));
   if (category) query = query.eq('category', category);
@@ -83,12 +99,12 @@ async function listMemories({ category, status, search, limit = 100 } = {}) {
   return (data || []).map(cleanRow);
 }
 
-async function getMemory(id) {
+async function getMemory(id, ownerId = OWNER_ID) {
   const supabase = getSupabase();
   const { data, error } = await supabase
     .from('memories')
     .select('*')
-    .eq('user_id', OWNER_ID)
+    .eq('user_id', ownerId)
     .eq('id', id)
     .single();
   if (error) {
@@ -98,58 +114,66 @@ async function getMemory(id) {
   return cleanRow(data);
 }
 
-async function createMemory({ category, memory_key, memory_value, source = 'suggested', status = 'pending', importance = 'medium' }) {
-  if (!CATEGORIES.includes(category)) throw new Error(`Category must be one of: ${CATEGORIES.join(', ')}.`);
-  if (!memory_key || !memory_key.trim()) throw new Error('Memory needs a short key (what it is about).');
-  if (!memory_value || !memory_value.trim()) throw new Error('Memory needs a value (what to remember).');
-  if (!STATUSES.includes(status)) throw new Error(`Status must be one of: ${STATUSES.join(', ')}.`);
-  if (!IMPORTANCES.includes(importance)) throw new Error(`Importance must be one of: ${IMPORTANCES.join(', ')}.`);
+async function createMemory({ category, memory_key, memory_value, source = 'suggested', status = 'pending', importance = 'medium', source_conversation_id = null, source_excerpt = null, ownerId = OWNER_ID }) {
+  if (!CATEGORIES.includes(category)) throw validationError(`Category must be one of: ${CATEGORIES.join(', ')}.`);
+  if (!memory_key || !memory_key.trim()) throw validationError('Memory needs a short key (what it is about).');
+  if (!memory_value || !memory_value.trim()) throw validationError('Memory needs a value (what to remember).');
+  if (!STATUSES.includes(status)) throw validationError(`Status must be one of: ${STATUSES.join(', ')}.`);
+  if (!IMPORTANCES.includes(importance)) throw validationError(`Importance must be one of: ${IMPORTANCES.join(', ')}.`);
   if (isSensitive(`${memory_key} ${memory_value}`)) {
-    throw new Error('That looks like a password, key, or secret — memories never store those.');
+    throw validationError('That looks like a password, key, or secret — memories never store those.');
   }
   const supabase = getSupabase();
-  const { data, error } = await supabase
-    .from('memories')
-    .insert({
-      user_id: OWNER_ID,
-      category,
-      memory_key: memory_key.trim().slice(0, 120),
-      memory_value: memory_value.trim().slice(0, 1000),
-      source,
-      status,
-      importance,
-    })
-    .select()
-    .single();
+  const row = {
+    user_id: ownerId,
+    category,
+    memory_key: memory_key.trim().slice(0, 120),
+    memory_value: memory_value.trim().slice(0, 1000),
+    source,
+    status,
+    importance,
+  };
+  // Source tracking columns arrive with migration 003. Try with
+  // them; if the migration has not been run yet, retry without so
+  // memory saving never breaks on an un-run migration.
+  const withSource = {
+    ...row,
+    source_conversation_id: source_conversation_id ? String(source_conversation_id).slice(0, 120) : null,
+    source_excerpt: source_excerpt ? String(source_excerpt).slice(0, 300) : null,
+  };
+  let { data, error } = await supabase.from('memories').insert(withSource).select().single();
+  if (error && /source_conversation_id|source_excerpt|column/i.test(error.message || '')) {
+    ({ data, error } = await supabase.from('memories').insert(row).select().single());
+  }
   if (error) handleError(error, 'save');
   return cleanRow(data);
 }
 
-async function updateMemory(id, patch) {
+async function updateMemory(id, patch, ownerId = OWNER_ID) {
   const updates = {};
   if (patch.category !== undefined) {
-    if (!CATEGORIES.includes(patch.category)) throw new Error(`Category must be one of: ${CATEGORIES.join(', ')}.`);
+    if (!CATEGORIES.includes(patch.category)) throw validationError(`Category must be one of: ${CATEGORIES.join(', ')}.`);
     updates.category = patch.category;
   }
   if (patch.memory_key !== undefined) updates.memory_key = String(patch.memory_key).trim().slice(0, 120);
   if (patch.memory_value !== undefined) updates.memory_value = String(patch.memory_value).trim().slice(0, 1000);
   if (patch.status !== undefined) {
-    if (!STATUSES.includes(patch.status)) throw new Error(`Status must be one of: ${STATUSES.join(', ')}.`);
+    if (!STATUSES.includes(patch.status)) throw validationError(`Status must be one of: ${STATUSES.join(', ')}.`);
     updates.status = patch.status;
   }
   if (patch.importance !== undefined) {
-    if (!IMPORTANCES.includes(patch.importance)) throw new Error(`Importance must be one of: ${IMPORTANCES.join(', ')}.`);
+    if (!IMPORTANCES.includes(patch.importance)) throw validationError(`Importance must be one of: ${IMPORTANCES.join(', ')}.`);
     updates.importance = patch.importance;
   }
   if (isSensitive(`${updates.memory_key || ''} ${updates.memory_value || ''}`) && (updates.memory_key || updates.memory_value)) {
-    throw new Error('That looks like a password, key, or secret — memories never store those.');
+    throw validationError('That looks like a password, key, or secret — memories never store those.');
   }
-  if (!Object.keys(updates).length) throw new Error('Nothing to update.');
+  if (!Object.keys(updates).length) throw validationError('Nothing to update.');
   const supabase = getSupabase();
   const { data, error } = await supabase
     .from('memories')
     .update(updates)
-    .eq('user_id', OWNER_ID)
+    .eq('user_id', ownerId)
     .eq('id', id)
     .select()
     .single();
@@ -160,12 +184,12 @@ async function updateMemory(id, patch) {
   return cleanRow(data);
 }
 
-async function deleteMemory(id) {
+async function deleteMemory(id, ownerId = OWNER_ID) {
   const supabase = getSupabase();
   const { error, count } = await supabase
     .from('memories')
     .delete({ count: 'exact' })
-    .eq('user_id', OWNER_ID)
+    .eq('user_id', ownerId)
     .eq('id', id);
   if (error) handleError(error, 'delete');
   return count > 0;

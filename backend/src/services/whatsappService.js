@@ -37,9 +37,28 @@
 const fs = require('fs');
 const path = require('path');
 const { getBrowser } = require('./browserService');
+const secretStore = require('./secretStore');
+const { createConnectionMachine } = require('./whatsappConnection');
 
 const WHATSAPP_URL = 'https://web.whatsapp.com';
-const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'whatsapp-state.json');
+const { getDataDir } = require('../config/dataDir');
+// Dynamic so APP_DATA_DIR (tests/probes) is honoured; defaults to
+// backend/data/whatsapp-state.json exactly as before.
+function stateFile() {
+  return path.join(getDataDir(), 'whatsapp-state.json');
+}
+// Phase 2: the session state is encrypted at rest (AES-256-GCM via
+// secretStore) in whatsapp-state.enc. The legacy plaintext file is
+// still read for restore; after the first successful encrypted save
+// it is renamed to whatsapp-state.json.pre-encryption.bak (never
+// silently deleted — docs/whatsapp.md tells the user to remove it
+// once reconnect is verified). Disconnect deletes all three.
+function encryptedStateFile() {
+  return path.join(getDataDir(), 'whatsapp-state.enc');
+}
+function legacyBackupFile() {
+  return `${stateFile()}.pre-encryption.bak`;
+}
 const PAGE_TIMEOUT_MS = 30000;
 const OP_TIMEOUT_MS = 30000;
 
@@ -161,30 +180,79 @@ function serialize(fn) {
 
 function stateFileExists() {
   try {
-    return fs.existsSync(STATE_FILE);
+    return fs.existsSync(encryptedStateFile()) || fs.existsSync(stateFile());
   } catch {
     return false;
   }
 }
 
+// Connection state machine: turns page probes into an honest status
+// (reconnecting with bounded backoff, session_expired, no stale
+// Connected). A reconnect attempt reloads WhatsApp Web and observes
+// the result; it never fabricates a connection.
+const connection = createConnectionMachine({
+  onReconnectAttempt: async () => {
+    await serialize(async () => {
+      try {
+        const page = await ensurePage();
+        const state = await loadWhatsApp(page);
+        connection.observe(state);
+        if (state === 'connected') await persistSession();
+      } catch {
+        connection.observe('unknown');
+      }
+    });
+  },
+});
+
+function loadStoredState() {
+  try {
+    if (fs.existsSync(encryptedStateFile())) {
+      return JSON.parse(secretStore.decrypt(fs.readFileSync(encryptedStateFile(), 'utf8').trim()));
+    }
+  } catch {
+    // Corrupt/undecryptable encrypted state must not crash startup;
+    // fall through to legacy, else the user simply re-scans.
+  }
+  try {
+    if (fs.existsSync(stateFile())) return JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
+  } catch { /* ignore */ }
+  return null;
+}
+
 async function saveState(context) {
   try {
-    fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-    await context.storageState({ path: STATE_FILE });
+    fs.mkdirSync(path.dirname(encryptedStateFile()), { recursive: true });
+    const state = await context.storageState();
+    if (!state || typeof state !== 'object') throw new Error('No storage state returned.');
+    const tmp = `${encryptedStateFile()}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, secretStore.encrypt(JSON.stringify(state)), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, encryptedStateFile());
+    // Encrypted copy verified written: retire the legacy plaintext
+    // to a backup name (not deleted) so it stops being the live
+    // session file. The user deletes the backup after verifying
+    // reconnect works (docs/whatsapp.md).
+    try {
+      if (fs.existsSync(stateFile()) && !fs.existsSync(legacyBackupFile())) {
+        fs.renameSync(stateFile(), legacyBackupFile());
+      }
+    } catch { /* backup rename is best-effort */ }
   } catch {
     /* session persistence is best-effort — the user just re-scans */
   }
 }
 
 function deleteStateFile() {
-  try {
-    if (fs.existsSync(STATE_FILE)) fs.unlinkSync(STATE_FILE);
-  } catch {
-    /* already gone */
+  for (const file of [stateFile(), encryptedStateFile(), legacyBackupFile()]) {
+    try {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    } catch {
+      /* already gone */
+    }
   }
 }
 
-const DIAG_DIR = path.join(__dirname, '..', '..', 'data', 'whatsapp-diagnostics');
+function diagDir() { return path.join(getDataDir(), 'whatsapp-diagnostics'); }
 
 // On a selection failure, save what the page actually looked like
 // so the next diagnosis is evidence, not guesswork: a screenshot
@@ -193,10 +261,10 @@ const DIAG_DIR = path.join(__dirname, '..', '..', 'data', 'whatsapp-diagnostics'
 // (under backend/data/). Returns the file paths, or nulls on failure.
 async function captureDiagnostics(page, kind = 'search-box') {
   try {
-    fs.mkdirSync(DIAG_DIR, { recursive: true });
+    fs.mkdirSync(diagDir(), { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const pngPath = path.join(DIAG_DIR, `${kind}-${stamp}.png`);
-    const jsonPath = path.join(DIAG_DIR, `${kind}-${stamp}.json`);
+    const pngPath = path.join(diagDir(), `${kind}-${stamp}.png`);
+    const jsonPath = path.join(diagDir(), `${kind}-${stamp}.json`);
     await page.screenshot({ path: pngPath }).catch(() => {});
     const summary = await page
       .evaluate(() => {
@@ -223,10 +291,10 @@ async function captureDiagnostics(page, kind = 'search-box') {
     summary.at = new Date().toISOString();
     fs.writeFileSync(jsonPath, JSON.stringify(summary, null, 2));
     // Keep only the latest 5 diagnostic pairs per kind.
-    const files = fs.readdirSync(DIAG_DIR).filter((f) => f.startsWith(`${kind}-`)).sort();
+    const files = fs.readdirSync(diagDir()).filter((f) => f.startsWith(`${kind}-`)).sort();
     while (files.length > 10) {
       try {
-        fs.unlinkSync(path.join(DIAG_DIR, files.shift()));
+        fs.unlinkSync(path.join(diagDir(), files.shift()));
       } catch {
         break;
       }
@@ -256,7 +324,7 @@ async function ensurePage() {
       ignoreHTTPSErrors: process.env.PLAYWRIGHT_IGNORE_HTTPS_ERRORS === '1',
       userAgent:
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-      ...(stateFileExists() ? { storageState: STATE_FILE } : {}),
+      ...(() => { const stored = loadStoredState(); return stored ? { storageState: stored } : {}; })(),
     });
     return context;
   })();
@@ -696,36 +764,68 @@ const realClient = {
     return serialize(async () => {
       // Never started and no saved session: disconnected, without
       // launching a browser just to ask.
-      if (!pagePromise && !stateFileExists()) return { status: 'disconnected' };
+      if (!pagePromise && !stateFileExists()) {
+        return connection.observe('disconnected');
+      }
       try {
         const page = await ensurePage();
+        let state;
         if (!page.url().startsWith('https://web.whatsapp.com')) {
-          const state = await loadWhatsApp(page);
-          if (state === 'connected') await persistSession();
-          return { status: state };
+          state = await loadWhatsApp(page);
+        } else {
+          state = await detectState(page);
         }
-        const state = await detectState(page);
         // Persist whenever a login is observed, not only on a fresh
         // load: after a QR scan the page is already here, so this is
         // the branch that runs — and it used to skip saving entirely.
         if (state === 'connected') await persistSession();
-        return { status: state };
+        return connection.observe(state);
       } catch (err) {
-        return { status: 'unknown', error: err.message.split('\n')[0] };
+        const snap = connection.observe('unknown');
+        return { ...snap, error: err.message.split('\n')[0] };
       }
+    });
+  },
+
+  // Phase 9 shell polling: report the last verified state WITHOUT
+  // launching a browser just to paint a status dot. A saved session
+  // that has not been probed in this process is honestly 'unknown'
+  // (not connected) until the WhatsApp panel verifies it.
+  async peekStatus() {
+    if (!pagePromise && !stateFileExists()) {
+      return { status: 'disconnected', detail: 'Not connected.' };
+    }
+    if (!pagePromise) {
+      return { status: 'unknown', detail: 'A saved WhatsApp session exists but has not been verified since the backend started. Open WhatsApp to verify it.' };
+    }
+    return connection.snapshot();
+  },
+
+  // Manual reconnect: fresh attempt budget, reload WhatsApp Web,
+  // report the real resulting state (connected / QR / expired).
+  async reconnect() {
+    return serialize(async () => {
+      connection.manualReconnect();
+      const page = await ensurePage();
+      const state = await loadWhatsApp(page);
+      if (state === 'connected') await persistSession();
+      const snap = connection.observe(state);
+      const qr = state === 'awaiting_qr' ? await readQrPng(page) : null;
+      return { ...snap, qr };
     });
   },
 
   async startLogin() {
     return serialize(async () => {
+      connection.manualReconnect();
       const page = await ensurePage();
       const state = await loadWhatsApp(page);
       if (state === 'connected') {
         await saveState(await contextPromise);
-        return { status: 'connected', qr: null };
+        return { ...connection.observe(state), qr: null };
       }
       const qr = state === 'awaiting_qr' ? await readQrPng(page) : null;
-      return { status: state, qr };
+      return { ...connection.observe(state), qr };
     });
   },
 
@@ -742,6 +842,7 @@ const realClient = {
     return serialize(async () => {
       await closePage();
       deleteStateFile();
+      connection.reset();
       // A re-scan right after a disconnect must save immediately,
       // not wait out the persist throttle from the old session.
       lastPersistAt = 0;
@@ -760,8 +861,9 @@ const realClient = {
       // Wait for WhatsApp Web to finish loading instead of judging
       // a single instant: the shell can take seconds to render.
       const state = await ensureConnectedState(page);
+      connection.observe(state);
       if (state !== 'connected') {
-        return { status: 'uncertain', candidates: [], detail: 'WhatsApp is not connected.' };
+        return { status: 'uncertain', candidates: [], detail: state === 'awaiting_qr' ? 'WhatsApp session expired or not linked — scan the QR code in Settings → WhatsApp.' : 'WhatsApp is not connected.' };
       }
       await persistSession();
       const opened = await openChatByName(page, q);
@@ -788,8 +890,11 @@ const realClient = {
       if (!text) throw new Error('Cannot send an empty WhatsApp message.');
       const page = await ensurePage();
       const state = await ensureConnectedState(page);
+      connection.observe(state);
       if (state !== 'connected') {
-        throw new Error('WhatsApp is not connected. Connect it in Settings first.');
+        throw new Error(state === 'awaiting_qr'
+          ? 'WhatsApp session expired or not linked. Scan the QR code in Settings → WhatsApp, then try again. Nothing was sent.'
+          : 'WhatsApp is not connected. Connect it in Settings first.');
       }
       await persistSession();
       const targetPhone = phone ? normalizePhone(phone) : '';
@@ -850,7 +955,9 @@ function getClient() {
 
 module.exports = {
   getStatus: (...a) => getClient().getStatus(...a),
+  peekStatus: (...a) => (getClient().peekStatus ? getClient().peekStatus(...a) : getClient().getStatus(...a)),
   startLogin: (...a) => getClient().startLogin(...a),
+  reconnect: (...a) => (getClient().reconnect ? getClient().reconnect(...a) : getClient().startLogin(...a)),
   getQr: (...a) => getClient().getQr(...a),
   disconnect: (...a) => getClient().disconnect(...a),
   resolveContact: (...a) => getClient().resolveContact(...a),
@@ -877,9 +984,12 @@ module.exports = {
   __setBrowserOverride: (browser) => {
     browserOverride = browser || null;
     lastPersistAt = 0;
+    connection.reset();
   },
   __clearBrowserOverride: () => {
     browserOverride = null;
     lastPersistAt = 0;
+    connection.reset();
   },
+  __connection: connection,
 };
