@@ -1,1 +1,21 @@
-{"description":"MyPersonalAI — a personal voice AI assistant (Electron desktop + React frontend + Express backend)","name":"mypersonalai","private":true,"scripts":{"dev:backend":"npm --prefix backend run dev","dev:desktop":"NODE_ENV=development npm --prefix desktop run start","dev:frontend":"npm --prefix frontend run dev","install:all":"npm install && npm --prefix backend install && npm --prefix frontend install && npm --prefix desktop install"},"version":"0.1.0","workspaces":["frontend","backend"]}
+{
+  "description": "MyPersonalAI \u2014 a personal voice AI assistant (Electron desktop + React frontend + Express backend)",
+  "name": "mypersonalai",
+  "private": true,
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:desktop": "NODE_ENV=development npm --prefix desktop run start",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install && npm --prefix desktop install",
+    "test:e2e": "node frontend/tests/e2e-text-mode.mjs",
+    "test": "npm --prefix backend test && npm --prefix frontend test",
+    "build": "npm --prefix frontend run build",
+    "start:backend": "npm --prefix backend start",
+    "preview:frontend": "npm --prefix frontend run preview"
+  },
+  "version": "0.1.0",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ]
+}

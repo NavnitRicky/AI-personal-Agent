@@ -1,10 +1,29 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 // Record from the microphone with MediaRecorder.
 // Returns { isRecording, startRecording, stopRecording,
 //   startAutoListen, stopAutoListen } — stop returns the audio Blob.
 export function useVoice() {
   const [isRecording, setIsRecording] = useState(false);
+  // Microphone permission: 'unknown' | 'granted' | 'denied' |
+  // 'prompt' | 'unsupported'. Tracked live via the Permissions API
+  // where available, and updated from getUserMedia outcomes.
+  const [micPermission, setMicPermission] = useState(
+    typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia ? 'unknown' : 'unsupported'
+  );
+  useEffect(() => {
+    let status = null;
+    let cancelled = false;
+    if (navigator.permissions?.query) {
+      navigator.permissions.query({ name: 'microphone' }).then((st) => {
+        if (cancelled) return;
+        status = st;
+        setMicPermission(st.state);
+        st.onchange = () => setMicPermission(st.state);
+      }).catch(() => { /* Permissions API unavailable — getUserMedia decides */ });
+    }
+    return () => { cancelled = true; if (status) status.onchange = null; };
+  }, []);
   // Live mic level, 0..1, from the real microphone audio (AnalyserNode
   // RMS). Used by the voice orb / waveform — never a fake animation.
   // 0 when not listening.
@@ -60,7 +79,14 @@ export function useVoice() {
     // Guard: ignore a second press while already recording (pointer
     // events can fire twice on some browsers / touch screens).
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') return;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      setMicPermission('granted');
+    } catch (err) {
+      if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) setMicPermission('denied');
+      throw err;
+    }
     // Pick a mime type the browser actually supports, so Groq Whisper
     // gets a file it can read. Chrome: audio/webm, Safari: audio/mp4.
     const mimeType = pickMimeType();
@@ -117,7 +143,14 @@ export function useVoice() {
 
   const startAutoListen = useCallback(async (onSpeech) => {
     if (autoRef.current) return; // already listening
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      setMicPermission('granted');
+    } catch (err) {
+      if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) setMicPermission('denied');
+      throw err;
+    }
     const audioContext = new (window.AudioContext || window.webkitAudioContext)();
     const source = audioContext.createMediaStreamSource(stream);
     const analyser = audioContext.createAnalyser();
@@ -177,5 +210,5 @@ export function useVoice() {
     }, 100);
   }, [stopAutoListen]);
 
-  return { isRecording, audioLevel, startRecording, stopRecording, startAutoListen, stopAutoListen };
+  return { isRecording, audioLevel, micPermission, startRecording, stopRecording, startAutoListen, stopAutoListen };
 }

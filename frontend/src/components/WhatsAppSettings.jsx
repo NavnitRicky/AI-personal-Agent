@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageCircle, QrCode, RefreshCw } from 'lucide-react';
-import { connectWhatsapp, disconnectWhatsapp, getWhatsappQr, getWhatsappStatus } from '../services/apiService';
+import { connectWhatsapp, disconnectWhatsapp, getWhatsappHistory, getWhatsappQr, getWhatsappStatus, reconnectWhatsapp } from '../services/apiService';
 
 // WhatsApp connection panel (Settings → WhatsApp).
 //
@@ -18,6 +18,7 @@ export default function WhatsAppSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [qrError, setQrError] = useState('');
+  const [history, setHistory] = useState([]);
   const qrTimer = useRef(null);
 
   const refreshStatus = useCallback(async () => {
@@ -84,6 +85,20 @@ export default function WhatsAppSettings() {
     }
   };
 
+  const handleReconnect = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const s = await reconnectWhatsapp();
+      setStatus(s);
+      if (s.status === 'awaiting_qr' || s.status === 'session_expired') await fetchQr();
+    } catch (err) {
+      setError(err.message || 'Could not reconnect WhatsApp.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDisconnect = async () => {
     setBusy(true);
     setError('');
@@ -98,8 +113,14 @@ export default function WhatsAppSettings() {
     }
   };
 
+  useEffect(() => {
+    getWhatsappHistory().then(setHistory).catch(() => setHistory([]));
+  }, [status?.status]);
+
   const connected = status?.status === 'connected';
-  const awaitingQr = status?.status === 'awaiting_qr';
+  const reconnecting = status?.status === 'reconnecting';
+  const sessionExpired = status?.status === 'session_expired';
+  const awaitingQr = status?.status === 'awaiting_qr' || sessionExpired;
   // 'unknown' means the page is still loading or WhatsApp Web has
   // not answered yet — that is "checking", not "not connected".
   // Showing "Not connected" for it is what made a slow load look
@@ -115,13 +136,25 @@ export default function WhatsAppSettings() {
           <p className="text-sm text-text-2">
             {connected
               ? 'Connected — the agent can send WhatsApp messages after your approval.'
-              : awaitingQr
-                ? 'Scan the QR code below with your phone to connect.'
-                : unknown
-                  ? 'Checking connection — WhatsApp Web is still loading. Wait a few seconds.'
-                  : 'Not connected. Connect to let the agent send WhatsApp messages (always after your approval).'}
+              : reconnecting
+                ? status.detail || 'Connection dropped — reconnecting automatically…'
+                : sessionExpired
+                  ? 'Session expired or unlinked from your phone. Scan the QR code again to reconnect — nothing can send until you do.'
+                  : awaitingQr
+                    ? 'Scan the QR code below with your phone to connect.'
+                    : unknown
+                      ? 'Checking connection — WhatsApp Web is still loading. Wait a few seconds.'
+                      : 'Not connected. Connect to let the agent send WhatsApp messages (always after your approval).'}
           </p>
           {status?.phone && <p className="text-sm text-text-2">Linked number: {status.phone}</p>}
+          {status?.lastVerifiedAt && (
+            <p className="text-xs text-text-3">Last verified: {new Date(status.lastVerifiedAt).toLocaleTimeString()}</p>
+          )}
+          {reconnecting && status?.nextRetryAt && (
+            <p className="text-xs text-text-3">
+              Attempt {status.reconnectAttempts} of {status.maxReconnectAttempts} · next try {new Date(status.nextRetryAt).toLocaleTimeString()}
+            </p>
+          )}
           {error && <p className="mt-1 text-sm text-red-400">{error}</p>}
         </div>
       </div>
@@ -144,6 +177,16 @@ export default function WhatsAppSettings() {
             className="rounded-xl btn-primary px-4 py-2 text-sm font-medium text-white shadow transition hover:opacity-90 disabled:opacity-50"
           >
             {busy ? 'Opening WhatsApp Web…' : 'Connect WhatsApp'}
+          </button>
+        )}
+        {!connected && (
+          <button
+            type="button"
+            onClick={handleReconnect}
+            disabled={busy}
+            className="rounded-xl border border-border bg-panel px-4 py-2 text-sm font-medium text-text transition hover:bg-panel-2 disabled:opacity-50"
+          >
+            {busy ? 'Reconnecting…' : 'Reconnect'}
           </button>
         )}
         <button
@@ -181,6 +224,21 @@ export default function WhatsAppSettings() {
         <p className="text-xs text-text-3">
           Messages are only ever sent after you approve them on the agent task card. Disconnecting forgets the session — you will need to scan a new QR code to reconnect.
         </p>
+      )}
+      {history.length > 0 && (
+        <div className="rounded-xl border border-border bg-panel p-3">
+          <p className="text-sm font-medium text-text">Approved sends</p>
+          <ul className="mt-2 space-y-2">
+            {history.slice(0, 10).map((h) => (
+              <li key={h.id} className="text-sm text-text-2">
+                <span className="font-medium text-text">{h.status}</span> · {h.recipient}
+                {h.phone ? ` (${h.phone})` : ''} · {new Date(h.at).toLocaleString()}
+                <span className="block whitespace-pre-wrap text-text-3">{h.message}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-text-3">Only sends you approved are recorded. Incoming WhatsApp history is not read.</p>
+        </div>
       )}
     </div>
   );

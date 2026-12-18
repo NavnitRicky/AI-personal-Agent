@@ -176,3 +176,36 @@ test('approval details: email subject falls back to the send step', () => {
   const d = getApprovalDetails(task);
   assert.equal(d.subject, 'Message from MyPersonalAI');
 });
+
+test('approval details: email send shows Cc/Bcc/attachments (Phase 2)', () => {
+  const task = {
+    approvalDescription: 'Send an email',
+    plan: { steps: [{ tool: 'send_email', args: { recipient: 'a@example.com', cc: 'c@example.com', bcc: 'd@example.com', subject: 'Hi', message: 'Body' } }] },
+    toolResults: {
+      prepare_message: { draft: 'Body', recipient: 'a@example.com', subject: 'Hi', cc: 'c@example.com', bcc: 'd@example.com' },
+      email_contact: { status: 'resolved', name: 'a@example.com', attachments: [{ filename: 'notes.txt', size: 2 }] },
+    },
+  };
+  const d = getApprovalDetails(task);
+  assert.equal(d.cc, 'c@example.com');
+  assert.equal(d.bcc, 'd@example.com');
+  assert.equal(d.attachments[0].filename, 'notes.txt');
+});
+
+test('approval details: manage_email shows exact bound list (Phase 2)', () => {
+  const task = {
+    approvalDescription: 'Archive, delete, move or mark email',
+    plan: { steps: [
+      { tool: 'search_email', args: { from: 'spam@example.com' } },
+      { tool: 'manage_email', args: { action: 'archive', items: [{ folder: 'INBOX', uid: 1 }] } },
+    ] },
+    toolResults: {
+      email_manage_preview: { action: 'archive', count: 1, items: [{ folder: 'INBOX', uid: 1, subject: 'Win money' }] },
+    },
+  };
+  const d = getApprovalDetails(task);
+  assert.equal(d.isManageEmail, true);
+  assert.equal(d.manageAction, 'archive');
+  assert.equal(d.manageCount, 1);
+  assert.equal(d.manageItems[0].subject, 'Win money');
+});

@@ -1,17 +1,40 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AudioLines, Menu, Moon, Settings as SettingsIcon, Sun } from 'lucide-react';
 import ChatWindow from '../components/ChatWindow.jsx';
 import Composer from '../components/Composer.jsx';
 import AgentPanel from '../components/AgentPanel.jsx';
-import { ForgetCard, MemorySuggestionCard } from '../components/MemoryCards.jsx';
-import SettingsPanel from '../components/SettingsPanel.jsx';
-import Sidebar from '../components/Sidebar.jsx';
+import { ForgetCard, MemoryConflictCard, MemorySuggestionCard } from '../components/MemoryCards.jsx';
+import Sidebar, { MobileBottomNav } from '../components/Sidebar.jsx';
 import VoiceView from '../components/VoiceView.jsx';
+import { LoadingState } from '../components/shellUtils.jsx';
+
+// Phase 9 code-splitting: heavy workspaces load on first open, so
+// the initial chat bundle stays small. Navigation is unchanged —
+// each lazy view renders in the same shell slot with a loading state.
+const SettingsPanel = lazy(() => import('../components/SettingsPanel.jsx'));
+const EmailWorkspace = lazy(() => import('../components/EmailWorkspace.jsx'));
+const PlannerWorkspace = lazy(() => import('../components/PlannerWorkspace.jsx'));
+const SocialWorkspace = lazy(() => import('../components/SocialWorkspace.jsx'));
+const DevWorkspace = lazy(() => import('../components/DevWorkspace.jsx'));
+const DocumentsWorkspace = lazy(() => import('../components/DocumentsWorkspace.jsx'));
+const Dashboard = lazy(() => import('../components/Dashboard.jsx'));
+const ActivityCentre = lazy(() => import('../components/ActivityCentre.jsx'));
+const MemoryWorkspace = lazy(() =>
+  import('../components/ModuleWorkspaces.jsx').then((m) => ({ default: m.MemoryWorkspace }))
+);
+const WhatsAppWorkspace = lazy(() =>
+  import('../components/ModuleWorkspaces.jsx').then((m) => ({ default: m.WhatsAppWorkspace }))
+);
+const AgentWorkspace = lazy(() =>
+  import('../components/ModuleWorkspaces.jsx').then((m) => ({ default: m.AgentWorkspace }))
+);
 import { useTheme } from '../hooks/useTheme.js';
 import { useVoice } from '../hooks/useVoice.js';
 import {
   transcribeAudio,
   sendChatMessage,
+  sendChatMessageStream,
+  renameConversation,
   listConversations,
   getConversation,
   saveConversation,
@@ -25,6 +48,9 @@ import {
   approveAgentTask,
   rejectAgentTask,
   updateAgentTaskDraft,
+  retryAgentTask,
+  listNotifications,
+  getIntegrations,
 } from '../services/apiService.js';
 import { speakWithBrowserVoice, stopAudio } from '../services/audioService.js';
 import { stripMarkdownForSpeech } from '../utils/stripMarkdownForSpeech.js';
@@ -44,10 +70,20 @@ import { showToast } from '../utils/toast.js';
 // Over-routing is harmless (the planner answers plain questions
 // itself); under-routing hides the agent.
 const AGENT_PATTERN =
-  /\b(search|find|look\s+up|lookup|google|browse|open|visit|check|latest|news|jobs|interview|research|summar|extract|collect|website|web\s?site|webpage|company|prepare|draft|send|message|msg|tell|text|whatsapp|email|post|publish|share|tweet|buy|purchase|pay|book|order|delete|remove|unsubscribe|cancel|apply|submit)\b/i;
+  /\b(search|find|look\s+up|lookup|google|browse|open|visit|check|latest|news|jobs|interview|research|summar|extract|collect|website|web\s?site|webpage|company|prepare|draft|send|message|msg|tell|text|whatsapp|email|post|publish|share|tweet|buy|purchase|pay|book|order|delete|remove|unsubscribe|cancel|apply|submit|instagram|youtube|caption|hashtags?|reel|thumbnail|upload|followers|subscribers|analytics|git|commit|push|tests?|lint|code|debug|stack trace|branch|documents?|pdf|docx|spreadsheet)\b/i;
+// Phase 4 planner commands ("Remind me tomorrow at 10 AM…",
+// "Schedule a meeting on Monday…", "Show my pending tasks",
+// "What do I have to do today?", "Move my meeting to Friday")
+// also go to the agent, whose deterministic NL parser handles dates.
+// Phase 8 orchestration: memory reads and cross-domain phrasings
+// also route to the agent (voice and text share this one path).
+const ORCHESTRATION_PATTERN =
+  /\bwhat do you remember\b|\bmy (saved )?memories\b|\bremind me about anything\b|\bsave (it|that) as a (document|report)\b/i;
+const PLANNER_PATTERN =
+  /\bremind me\b|^(please\s+)?(schedule|move|reschedule)\b|\b(pending|overdue|my) tasks\b|\bwhat do i have to do\b|\bmy (calendar|schedule|agenda|reminders)\b|\badd (a )?task\b/i;
 const URL_PATTERN = /https?:\/\/|www\./i;
 function looksLikeAgentTask(text) {
-  return AGENT_PATTERN.test(text) || URL_PATTERN.test(text);
+  return AGENT_PATTERN.test(text) || PLANNER_PATTERN.test(text) || ORCHESTRATION_PATTERN.test(text) || URL_PATTERN.test(text);
 }
 
 function newConversationId() {
@@ -61,11 +97,12 @@ function chatTitle(messages) {
   return (firstUser?.content || 'New chat').slice(0, 60);
 }
 
-// The backend only stores role + content per message, so timestamps
-// are kept client-side only: they show while you are in the session
-// and are not persisted. Strip them before any API call so the
-// backend / Groq only ever sees { role, content }.
+// Chat API calls carry only { role, content } — the provider never
+// sees timestamps or UI flags. History saves DO persist createdAt
+// (backend stores it per message; old files without it still load).
 const stripForApi = (messages) => messages.map(({ role, content }) => ({ role, content }));
+const forHistory = (messages) =>
+  messages.map(({ role, content, createdAt }) => ({ role, content, ...(createdAt ? { createdAt } : {}) }));
 const nowIso = () => new Date().toISOString();
 
 function loadSetting(key, fallback) {
@@ -85,7 +122,20 @@ function saveSetting(key, value) {
   }
 }
 
-export default function Home() {
+function micErrorMessage(err) {
+  if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') {
+    return 'Microphone access is blocked. Allow the mic in Chrome (lock icon in the address bar > Site settings > Microphone > Allow), then reload the page. Typing still works.';
+  }
+  if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') {
+    return 'No microphone was found on this device. Connect one, or type your message instead.';
+  }
+  if (err?.name === 'NotReadableError') {
+    return 'The microphone is in use by another app. Close it there, then try again.';
+  }
+  return `Microphone error: ${err?.message || 'Microphone access is needed to record.'}`;
+}
+
+export default function Home({ user, onLogout }) {
   const [messages, setMessages] = useState([]);
   const [status, setStatus] = useState('idle');
   const [conversations, setConversations] = useState([]);
@@ -103,10 +153,21 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [voiceViewOpen, setVoiceViewOpen] = useState(false);
+  // Phase 9 unified shell: one active module view. Settings and
+  // Voice are overlays on top of it (their nav items open them).
+  const [view, setView] = useState('dashboard');
+  const [integrations, setIntegrations] = useState(null); // null = not checked yet (unknown)
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   // Personal Memory System: a pending memory the assistant noticed
   // (awaiting Remember / Edit / Don't remember), and saved memories
   // matching a "forget my ..." request (awaiting Remove / Keep).
   const [memorySuggestion, setMemorySuggestion] = useState(null);
+  const [memoryConflict, setMemoryConflict] = useState(null);
+  const [titleOverride, setTitleOverride] = useState(null);
+  const [searchResults, setSearchResults] = useState(null);
+  const [speakingIndex, setSpeakingIndex] = useState(null);
+  const abortRef = useRef(null);
   const [forgetCandidates, setForgetCandidates] = useState([]);
   // Stage 4 agent: the active task shown in the AgentPanel. The task
   // runs on the backend; this page polls its status until it finishes.
@@ -115,14 +176,14 @@ export default function Home() {
   // Latest values for the agent poll callback (it runs later, outside
   // the render that started the task).
   const latestRef = useRef({});
-  latestRef.current = { messages, currentId, replyMode, voiceRate, voicePitch, voiceName, autoSave };
+  latestRef.current = { messages, currentId, replyMode, voiceRate, voicePitch, voiceName, autoSave, titleOverride };
   const { theme, setTheme } = useTheme();
 
   // Guards against double-sends: the same voice message or text must
   // never be sent twice, even if a button / release event fires twice.
   const sendingRef = useRef(false);
   const releaseRef = useRef(false);
-  const { isRecording, audioLevel, startRecording, stopRecording, startAutoListen, stopAutoListen } = useVoice();
+  const { isRecording, audioLevel, micPermission, startRecording, stopRecording, startAutoListen, stopAutoListen } = useVoice();
   const isBusy = status === 'thinking' || status === 'speaking' || isRecording;
   // Mic button must NOT be disabled while recording: a disabled button
   // never fires mouse-up, so releasing it would never stop recording.
@@ -142,7 +203,115 @@ export default function Home() {
   useEffect(() => {
     checkBackendHealth().then(setBackendOnline);
     listConversations().then(setConversations).catch(() => {});
+    // Google Calendar OAuth returns here with ?calendarOAuth=…
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('calendarOAuth') === 'connected') {
+      showToast('Google Calendar connected.');
+      setView('planner');
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (params.get('calendarOAuth') === 'error') {
+      showToast('Google Calendar connection failed. Check Settings → Calendar and try again.', 8000);
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    if (params.get('instagramOAuth')) {
+      showToast(params.get('instagramOAuth') === 'connected' ? 'Instagram connected.' : 'Instagram connection failed. Check Settings → Instagram (professional account linked to a Facebook Page required).', 8000);
+      if (params.get('instagramOAuth') === 'connected') setView('instagram');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    if (params.get('youtubeOAuth')) {
+      showToast(params.get('youtubeOAuth') === 'connected' ? 'YouTube connected.' : 'YouTube connection failed. Check Settings → YouTube.', 8000);
+      if (params.get('youtubeOAuth') === 'connected') setView('youtube');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    if (params.get('emailOAuth')) {
+      showToast(params.get('emailOAuth') === 'connected' ? 'Gmail connected.' : 'Gmail connection failed. Check Settings → Email.', 8000);
+      window.history.replaceState({}, '', window.location.pathname);
+    }
   }, []);
+
+  // Due-reminder notifications: poll the in-app centre; toast each
+  // new one and, where the user granted permission, also show a
+  // browser Notification. Entries are real (created by the backend
+  // scheduler when a reminder fires) — never synthesised here.
+  const seenNotificationsRef = useRef(null);
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const data = await listNotifications({ unread: 1 });
+        if (cancelled) return;
+        setUnreadNotifications(data.unreadCount || 0);
+        const ids = new Set((data.notifications || []).map((n) => n.id));
+        if (seenNotificationsRef.current === null) {
+          seenNotificationsRef.current = ids;
+          return;
+        }
+        for (const n of data.notifications || []) {
+          if (!seenNotificationsRef.current.has(n.id)) {
+            showToast(`${n.title}${n.body ? ` — ${n.body}` : ''}`, 10000);
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              try { new Notification(n.title, { body: n.body || '' }); } catch { /* browser refused */ }
+            }
+          }
+        }
+        seenNotificationsRef.current = ids;
+      } catch { /* backend offline — banner already shows it */ }
+    };
+    poll();
+    const timer = setInterval(poll, 30000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, []);
+
+  // Phase 9 shell status: integration dots + approval/notification
+  // badges from one backend snapshot, refreshed every minute and
+  // whenever the tab regains focus. A failed check keeps the last
+  // known state but never invents a connected one.
+  const refreshIntegrations = useCallback(async () => {
+    try {
+      const data = await getIntegrations();
+      setIntegrations(data.integrations || []);
+      setPendingApprovals(data.pendingApprovals || 0);
+      setUnreadNotifications(data.unreadNotifications || 0);
+      setBackendOnline(true);
+    } catch {
+      /* backend offline banner / unknown dots carry this honestly */
+    }
+  }, []);
+  useEffect(() => {
+    refreshIntegrations();
+    const timer = setInterval(refreshIntegrations, 60000);
+    const onFocus = () => refreshIntegrations();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [refreshIntegrations]);
+
+  const navigate = useCallback((next) => {
+    setMobileSidebarOpen(false);
+    if (next === 'settings') {
+      setSettingsOpen(true);
+      return;
+    }
+    if (next === 'voice') {
+      setVoiceViewOpen(true);
+      return;
+    }
+    setSettingsOpen(false);
+    setView(next);
+  }, []);
+
+  // Chat search goes to the backend (title + full content), debounced.
+  // Clearing the box returns to the full list.
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) { setSearchResults(null); return; }
+    const timer = setTimeout(() => {
+      listConversations(q).then(setSearchResults).catch(() => {});
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   const startNewChat = () => {
     setMessages([]);
@@ -150,6 +319,8 @@ export default function Home() {
     setCurrentId(newConversationId());
     setStatus('idle');
     setMemorySuggestion(null);
+    setMemoryConflict(null);
+    setTitleOverride(null);
     setForgetCandidates([]);
   };
 
@@ -158,11 +329,14 @@ export default function Home() {
       const conv = await getConversation(id);
       setCurrentId(conv.id);
       setMessages(conv.messages || []);
+      setTitleOverride(conv.titleLocked ? conv.title : null);
       setTextInput('');
       setStatus('idle');
       setMemorySuggestion(null);
+      setMemoryConflict(null);
       setForgetCandidates([]);
       setMobileSidebarOpen(false);
+      setView('chat');
     } catch (err) {
       showToast(err.message || 'Could not open that chat.');
     }
@@ -173,9 +347,22 @@ export default function Home() {
     try {
       await deleteConversation(id);
       setConversations((list) => list.filter((c) => c.id !== id));
+      setSearchResults((list) => (list ? list.filter((c) => c.id !== id) : list));
       if (id === currentId) startNewChat();
     } catch (err) {
       showToast(err.message || 'Could not delete that chat.');
+    }
+  };
+
+  const handleRename = async (id, title) => {
+    try {
+      const renamed = await renameConversation(id, title);
+      const apply = (list) => list.map((c) => (c.id === id ? { ...c, title: renamed.title, titleLocked: true } : c));
+      setConversations(apply);
+      setSearchResults((list) => (list ? apply(list) : list));
+      if (id === currentId) setTitleOverride(renamed.title);
+    } catch (err) {
+      showToast(err.message || 'Could not rename that chat.');
     }
   };
 
@@ -205,8 +392,8 @@ export default function Home() {
     try {
       const saved = await saveConversation({
         id: currentId,
-        title: chatTitle(fullMessages),
-        messages: stripForApi(fullMessages),
+        title: titleOverride || chatTitle(fullMessages),
+        messages: forHistory(fullMessages),
       });
       setConversations((list) => {
         const rest = list.filter((c) => c.id !== currentId);
@@ -220,14 +407,44 @@ export default function Home() {
   // Speak a reply (voice mode only) with the user's voice settings.
   // Non-blocking: if the browser voice fails or is interrupted, the
   // chat text is already shown and saved, so no error pops up.
-  const speakReply = async (reply, mode) => {
+  const speakReply = async (reply, mode, index = null) => {
     if (mode !== 'voice') return;
     setStatus('speaking');
+    setSpeakingIndex(index);
     try {
       await speakWithBrowserVoice(stripMarkdownForSpeech(reply), { rate: voiceRate, pitch: voicePitch, voiceName });
     } catch {
       /* text reply already shown */
+    } finally {
+      setSpeakingIndex(null);
     }
+  };
+
+  // Voice interruption: stop any spoken reply immediately.
+  const stopSpeaking = () => {
+    stopAudio();
+    setSpeakingIndex(null);
+    setStatus((st) => (st === 'speaking' ? 'idle' : st));
+  };
+
+  // Play/stop a single assistant message out loud.
+  const playMessage = async (index, text) => {
+    if (speakingIndex === index) { stopSpeaking(); return; }
+    stopAudio();
+    setSpeakingIndex(index);
+    setStatus('speaking');
+    try {
+      await speakWithBrowserVoice(stripMarkdownForSpeech(text), { rate: voiceRate, pitch: voicePitch, voiceName });
+    } catch {
+      /* text already shown */
+    } finally {
+      setSpeakingIndex(null);
+      setStatus((st) => (st === 'speaking' ? 'idle' : st));
+    }
+  };
+
+  const stopGenerating = () => {
+    if (abortRef.current) abortRef.current.abort();
   };
 
   // Memory suggestion card actions — approve, reject, or edit-then-
@@ -267,6 +484,27 @@ export default function Home() {
     setForgetCandidates((list) => list.filter((c) => c.id !== id));
   };
 
+  // Memory conflict: the user decides — replace the approved memory
+  // with the new value, keep the old one, or keep both. Nothing is
+  // overwritten without this explicit choice.
+  const resolveConflict = async (choice) => {
+    if (!memoryConflict) return;
+    const { candidate, existing } = memoryConflict;
+    try {
+      if (choice === 'replace') {
+        await updateMemory(existing.id, { memory_value: candidate.memory_value, category: candidate.category });
+        await deleteMemory(candidate.id);
+      } else if (choice === 'keep-both') {
+        await updateMemory(candidate.id, { status: 'approved' });
+      } else {
+        await updateMemory(candidate.id, { status: 'rejected' });
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not resolve that memory conflict.');
+    }
+    setMemoryConflict(null);
+  };
+
   // --- Stage 4 agent ---
   const stopAgentPolling = () => {
     if (agentPollRef.current) {
@@ -300,8 +538,8 @@ export default function Home() {
       try {
         const saved = await saveConversation({
           id: latest.currentId,
-          title: chatTitle(fullMessages),
-          messages: stripForApi(fullMessages),
+          title: latest.titleOverride || chatTitle(fullMessages),
+          messages: forHistory(fullMessages),
         });
         setConversations((list) => {
           const rest = list.filter((c) => c.id !== latest.currentId);
@@ -375,6 +613,7 @@ export default function Home() {
       const task = await approveAgentTask(agentTask.id);
       setAgentTask(task);
       pollAgentTask(task.id);
+      refreshIntegrations();
     } catch (err) {
       showToast(err.message || 'Could not approve that task.');
     }
@@ -386,8 +625,23 @@ export default function Home() {
       const task = await rejectAgentTask(agentTask.id);
       setAgentTask(task);
       stopAgentPolling();
+      refreshIntegrations();
     } catch (err) {
       showToast(err.message || 'Could not reject that task.');
+    }
+  };
+
+  // Phase 8 recovery: retry runs the same instruction as a new
+  // task (fresh planning/binding/approval). The backend refuses
+  // uncertain sends, so this can never duplicate a delivery.
+  const handleAgentRetry = async () => {
+    if (!agentTask) return;
+    try {
+      const task = await retryAgentTask(agentTask.id);
+      setAgentTask(task);
+      pollAgentTask(task.id);
+    } catch (err) {
+      showToast(err.message || 'Could not retry that task.');
     }
   };
 
@@ -395,112 +649,99 @@ export default function Home() {
   // approval card). The backend re-resolves the contact and returns
   // the updated task — approving afterwards approves the edited
   // version, never the pre-edit one.
-  const handleAgentUpdateDraft = async ({ recipient, message, subject }) => {
+  const handleAgentUpdateDraft = async ({ recipient, message, subject, cc, bcc }) => {
     if (!agentTask) return;
-    const task = await updateAgentTaskDraft(agentTask.id, { recipient, message, subject });
+    const task = await updateAgentTaskDraft(agentTask.id, { recipient, message, subject, cc, bcc });
     setAgentTask(task);
   };
 
-  // Send a message — from voice (transcribed) or from typing — and get
-  // the reply back. Used by both paths, so typed chats are saved and
-  // answered from history exactly like voice chats.
-  const sendMessage = async (text) => {
-    // No isBusy check here on purpose: when this is called from voice,
-    // the closure still thinks recording is in progress (isRecording
-    // was true when the release handler was created), so checking it
-    // would silently drop every voice message. The Send button and the
-    // mic button are already disabled while thinking / speaking, so
-    // double-sends are prevented by the UI instead.
-    if (!text.trim()) return;
-    if (sendingRef.current) return; // already sending this message
-    sendingRef.current = true;
-    // Agent instructions (search the web, open a site, research, ...)
-    // run as background tasks instead of a normal chat reply.
-    if (looksLikeAgentTask(text)) {
-      try {
-        await sendAgentMessage(text);
-      } finally {
-        sendingRef.current = false;
-      }
-      return;
-    }
-    // Capture the mode at send time, so switching it mid-reply does
-    // not change how this reply comes back.
+  // Shared chat run for text, voice and regenerate — one send path,
+  // so voice and text can never drift apart. Streams tokens into the
+  // assistant bubble; falls back to the non-streaming endpoint only
+  // when the stream transport itself failed before any token.
+  const runChat = async (userText, baseHistory) => {
     const mode = replyMode;
-    const history = [...messages, { role: 'user', content: text, createdAt: nowIso() }];
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
       setStatus('thinking');
-      setMessages(history);
-      // The backend also uses earlier saved chats as memory, so the
-      // reply can be based on your history, not just this chat. The
-      // response can also carry a pending memory suggestion and any
-      // saved memories matching a "forget my ..." request.
-      const chatResult = await sendChatMessage(text, stripForApi(history), currentId);
+      setMessages(baseHistory);
+      let chatResult;
+      try {
+        chatResult = await sendChatMessageStream(userText, stripForApi(baseHistory), currentId, {
+          signal: controller.signal,
+          onToken: (_delta, partial) => {
+            setMessages([...baseHistory, { role: 'assistant', content: partial, createdAt: nowIso(), streaming: true }]);
+          },
+        });
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          const partial = err.partial || '';
+          const stopped = partial ? `${partial}\n\n_(stopped)_` : '_(stopped)_';
+          const fullMessages = [...baseHistory, { role: 'assistant', content: stopped, createdAt: nowIso() }];
+          setMessages(fullMessages);
+          await persistConversation(fullMessages, stopped);
+          return;
+        }
+        if (!err.fallbackOk) throw err;
+        chatResult = await sendChatMessage(userText, stripForApi(baseHistory), currentId);
+      }
       const reply = chatResult.reply;
       setMemorySuggestion(chatResult.memorySuggestion || null);
+      setMemoryConflict(chatResult.memoryConflict || null);
       setForgetCandidates(chatResult.forgetCandidates || []);
-      const fullMessages = [...history, { role: 'assistant', content: reply, createdAt: nowIso() }];
+      const fullMessages = [...baseHistory, { role: 'assistant', content: reply, createdAt: nowIso() }];
       setMessages(fullMessages);
       await persistConversation(fullMessages, reply);
-      await speakReply(reply, mode);
+      await speakReply(reply, mode, fullMessages.length - 1);
     } catch (err) {
       const message = err.message || 'Something went wrong.';
       showToast(message);
-      // The failure is also part of the conversation, not just a
-      // toast that disappears: the assistant says so honestly, and
-      // the message is saved like any other reply (the same pattern
-      // failed agent tasks already use).
-      const failureText = `I couldn't answer that: ${message}`;
-      const fullMessages = [...history, { role: 'assistant', content: failureText, createdAt: nowIso() }];
+      // The failure is part of the conversation, not just a toast —
+      // and it carries a Retry action (failed flag, UI-only).
+      const failureText = err.partial
+        ? `${err.partial}\n\nI couldn't finish that reply: ${message}`
+        : `I couldn't answer that: ${message}`;
+      const fullMessages = [...baseHistory, { role: 'assistant', content: failureText, createdAt: nowIso(), failed: true }];
       setMessages(fullMessages);
       try {
         await persistConversation(fullMessages, failureText);
       } catch {
-        // Saving is best-effort; the message is already on screen.
+        /* saving is best-effort; the message is on screen */
       }
     } finally {
-      sendingRef.current = false;
+      abortRef.current = null;
       setStatus('idle');
     }
   };
 
-  // Regenerate the last assistant reply: re-send the last user message
-  // without adding it to the chat again, and replace the old reply.
+  // Send a message — from voice (transcribed) or from typing.
+  const sendMessage = async (text) => {
+    if (!text.trim()) return;
+    setView('chat');
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    try {
+      if (looksLikeAgentTask(text)) {
+        await sendAgentMessage(text);
+        return;
+      }
+      await runChat(text, [...messages, { role: 'user', content: text, createdAt: nowIso() }]);
+    } finally {
+      sendingRef.current = false;
+    }
+  };
+
+  // Regenerate / retry the last assistant reply.
   const regenerateLast = async () => {
     if (sendingRef.current) return;
     const lastUserIndex = messages.map((m) => m.role).lastIndexOf('user');
     if (lastUserIndex < 0) return;
-    const historyUpToUser = messages.slice(0, lastUserIndex + 1);
-    const userText = messages[lastUserIndex].content;
     sendingRef.current = true;
-    const mode = replyMode;
     try {
-      setStatus('thinking');
-      setMessages(historyUpToUser);
-      const chatResult = await sendChatMessage(userText, stripForApi(historyUpToUser), currentId);
-      const reply = chatResult.reply;
-      setMemorySuggestion(chatResult.memorySuggestion || null);
-      setForgetCandidates(chatResult.forgetCandidates || []);
-      const fullMessages = [...historyUpToUser, { role: 'assistant', content: reply, createdAt: nowIso() }];
-      setMessages(fullMessages);
-      await persistConversation(fullMessages, reply);
-      await speakReply(reply, mode);
-    } catch (err) {
-      const message = err.message || 'Something went wrong.';
-      showToast(message);
-      // Same as sendMessage: the failure belongs in the conversation,
-      // not only in a toast that disappears.
-      const failureText = `I couldn't answer that: ${message}`;
-      const fullMessages = [...historyUpToUser, { role: 'assistant', content: failureText, createdAt: nowIso() }];
-      setMessages(fullMessages);
-      try {
-        await persistConversation(fullMessages, failureText);
-      } catch {
-        // Saving is best-effort; the message is already on screen.
-      }
+      await runChat(messages[lastUserIndex].content, messages.slice(0, lastUserIndex + 1));
     } finally {
       sendingRef.current = false;
-      setStatus('idle');
     }
   };
 
@@ -512,17 +753,14 @@ export default function Home() {
   };
 
   const handlePress = async () => {
+    // Voice interruption: starting to talk stops the spoken reply.
+    stopSpeaking();
     try {
       setStatus('listening');
       await startRecording();
     } catch (err) {
       setStatus('idle');
-      showToast(
-        err?.name === 'NotAllowedError'
-          ? 'Microphone access is blocked. Allow the mic in Chrome (lock icon in the address bar > Site settings > Microphone > Allow), then reload the page.'
-          : `Microphone error: ${err?.message || 'Microphone access is needed to record.'}`,
-        8000
-      );
+      showToast(micErrorMessage(err), 8000);
     }
   };
 
@@ -623,11 +861,7 @@ export default function Home() {
       startAutoListen((blob) => handleAutoSpeechRef.current(blob)).catch((err) => {
         setHandsFree(false);
         setStatus('idle');
-        showToast(
-          err?.name === 'NotAllowedError'
-            ? 'Microphone access is blocked. Allow the mic in Chrome (lock icon in the address bar > Site settings > Microphone > Allow), then reload the page.'
-            : `Microphone error: ${err?.message || 'Microphone access is needed for hands-free listening.'}`
-        );
+        showToast(micErrorMessage(err), 8000);
       });
     }, 600);
     return () => {
@@ -639,12 +873,14 @@ export default function Home() {
 
   const lastUserText = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
   const lastAssistantText = [...messages].reverse().find((m) => m.role === 'assistant')?.content || '';
-  const currentTitle = chatTitle(messages);
+  const currentTitle = titleOverride || chatTitle(messages);
+  const aiIntegration = (integrations || []).find((i) => i.id === 'ai') || null;
+  const aiState = !integrations ? 'unknown' : aiIntegration?.state || 'unknown';
 
   return (
     <div className="flex h-full bg-bg text-text">
       <Sidebar
-        conversations={conversations}
+        conversations={searchResults ?? conversations}
         currentId={currentId}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
@@ -653,15 +889,84 @@ export default function Home() {
         onNewChat={() => {
           startNewChat();
           setMobileSidebarOpen(false);
+          setView('chat');
         }}
         onOpen={openConversation}
         onDelete={handleDelete}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onRename={handleRename}
+        view={settingsOpen ? 'settings' : voiceViewOpen ? 'voice' : view}
+        onNavigate={navigate}
+        integrations={integrations}
+        pendingApprovals={pendingApprovals}
+        unreadNotifications={unreadNotifications}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
+        user={user}
+        onLogout={onLogout}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <Suspense
+        fallback={
+          <div className="flex min-w-0 flex-1 items-start justify-center px-4 pt-16">
+            <LoadingState text="Loading workspace…" />
+          </div>
+        }
+      >
+      {view === 'dashboard' ? (
+        <Dashboard
+          user={user}
+          integrations={integrations}
+          pendingApprovals={pendingApprovals}
+          unreadNotifications={unreadNotifications}
+          onNavigate={navigate}
+          onNewChat={() => { startNewChat(); setView('chat'); }}
+          onOpenMobile={() => setMobileSidebarOpen(true)}
+        />
+      ) : view === 'documents' ? (
+        <DocumentsWorkspace onClose={() => setView('chat')} />
+      ) : view === 'developer' ? (
+        <DevWorkspace onClose={() => setView('chat')} />
+      ) : view === 'instagram' || view === 'youtube' ? (
+        <SocialWorkspace key={view} initialTab={view} onClose={() => setView('chat')} />
+      ) : view === 'planner' ? (
+        <PlannerWorkspace onClose={() => setView('chat')} />
+      ) : view === 'email' ? (
+        <EmailWorkspace onClose={() => setView('chat')} />
+      ) : view === 'memory' ? (
+        <MemoryWorkspace onBack={() => setView('chat')} onOpenMobile={() => setMobileSidebarOpen(true)} />
+      ) : view === 'whatsapp' ? (
+        <WhatsAppWorkspace onBack={() => setView('chat')} onOpenMobile={() => setMobileSidebarOpen(true)} onNavigate={navigate} />
+      ) : view === 'agent' ? (
+        <AgentWorkspace
+          onBack={() => setView('chat')}
+          onOpenMobile={() => setMobileSidebarOpen(true)}
+          agentTask={agentTask}
+          onCancel={handleAgentCancel}
+          onApprove={handleAgentApprove}
+          onReject={handleAgentReject}
+          onCloseTask={() => setAgentTask(null)}
+          onUpdateDraft={handleAgentUpdateDraft}
+          onRetry={handleAgentRetry}
+          onOpenApproval={(task) => { setAgentTask(task); pollAgentTask(task.id); }}
+          onNavigate={navigate}
+        />
+      ) : view === 'activity' ? (
+        <ActivityCentre
+          onBack={() => setView('chat')}
+          onOpenMobile={() => setMobileSidebarOpen(true)}
+          onOpenApproval={(task) => {
+            // Exact approval card, in chat — never approve from a list.
+            setAgentTask(task);
+            setView('chat');
+            pollAgentTask(task.id);
+          }}
+          onCountsChange={({ unread, pending }) => {
+            setUnreadNotifications(unread);
+            setPendingApprovals(pending);
+          }}
+        />
+      ) : (
+      <div className="flex min-w-0 flex-1 flex-col pb-16 md:pb-0">
         {/* Header */}
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-panel/70 px-3 backdrop-blur md:px-5">
           <button
@@ -675,8 +980,14 @@ export default function Home() {
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-semibold tracking-tight">{currentTitle}</p>
             <p className="flex items-center gap-1.5 truncate text-xs text-text-3">
-              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${backendOnline ? 'bg-green-400' : 'bg-red-400'}`} />
-              {backendOnline ? 'Groq · openai/gpt-oss-120b' : 'Backend offline'}
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${!backendOnline ? 'bg-red-400' : aiState === 'connected' ? 'bg-green-400' : aiState === 'unknown' ? 'bg-amber-400' : 'bg-red-400'}`} />
+              {!backendOnline
+                ? 'Backend offline'
+                : aiState === 'connected'
+                  ? `Groq · ${aiIntegration?.account || 'configured'}`
+                  : aiState === 'unknown'
+                    ? 'Checking AI provider…'
+                    : 'AI provider not configured — see Settings → Integrations'}
             </p>
           </div>
           <button
@@ -715,12 +1026,20 @@ export default function Home() {
           </p>
         )}
 
+        {micPermission === 'denied' && (
+          <p className="shrink-0 bg-amber-900/70 px-4 py-2 text-center text-sm text-amber-100">
+            Microphone access is blocked — allow it in Chrome (lock icon &gt; Site settings &gt; Microphone &gt; Allow) and reload. Typing still works.
+          </p>
+        )}
+
         <ChatWindow
           messages={messages}
           status={status}
           replyMode={replyMode}
           onPrompt={sendMessage}
           onRegenerate={regenerateLast}
+          onPlayMessage={playMessage}
+          speakingIndex={speakingIndex}
         />
 
         {memorySuggestion && (
@@ -730,6 +1049,10 @@ export default function Home() {
             onReject={rejectSuggestion}
             onEdit={editSuggestion}
           />
+        )}
+
+        {memoryConflict && (
+          <MemoryConflictCard conflict={memoryConflict} onResolve={resolveConflict} />
         )}
 
         {forgetCandidates.length > 0 && (
@@ -748,6 +1071,7 @@ export default function Home() {
             onReject={handleAgentReject}
             onClose={() => setAgentTask(null)}
             onUpdateDraft={handleAgentUpdateDraft}
+            onRetry={handleAgentRetry}
           />
         )}
 
@@ -765,8 +1089,21 @@ export default function Home() {
           setReplyMode={setReplyMode}
           handsFree={handsFree}
           onToggleHandsFree={() => setHandsFree((v) => !v)}
+          onStopSpeaking={stopSpeaking}
+          onStopGenerating={stopGenerating}
+          micPermission={micPermission}
         />
       </div>
+      )}
+      </Suspense>
+
+      <MobileBottomNav
+        view={view}
+        onNavigate={navigate}
+        onOpenMore={() => setMobileSidebarOpen(true)}
+        pendingApprovals={pendingApprovals}
+        unreadNotifications={unreadNotifications}
+      />
 
       <VoiceView
         open={voiceViewOpen}
@@ -780,8 +1117,10 @@ export default function Home() {
         onStop={handleVoiceStop}
       />
 
+      <Suspense fallback={null}>
       <SettingsPanel
         open={settingsOpen}
+        onNavigate={navigate}
         onClose={() => setSettingsOpen(false)}
         theme={theme}
         setTheme={setTheme}
@@ -800,7 +1139,10 @@ export default function Home() {
         backendOnline={backendOnline}
         conversationCount={conversations.length}
         onDeleteAll={deleteAllConversations}
+        user={user}
+        onLogout={onLogout}
       />
+      </Suspense>
     </div>
   );
 }

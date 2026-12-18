@@ -2,12 +2,19 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bot,
+  CalendarDays,
+  Camera,
+  KeyRound,
+  LogOut,
+  UserRound,
   Brain,
   Mail,
   MessageCircle,
   MessageSquareText,
   Mic,
   Moon,
+  Play,
+  Plug,
   Shield,
   Sun,
   Trash2,
@@ -15,17 +22,27 @@ import {
   X,
 } from 'lucide-react';
 import AgentTaskHistory from './AgentTaskHistory.jsx';
+import IntegrationsPanel from './IntegrationsPanel.jsx';
+import { useDialogA11y } from '../hooks/useDialogA11y.js';
 import MemoryManager from './MemoryManager.jsx';
 import WhatsAppSettings from './WhatsAppSettings.jsx';
 import EmailSettings from './EmailSettings.jsx';
+import CalendarSettings from './CalendarSettings.jsx';
+import { InstagramSettings, YouTubeSettings } from './SocialSettings.jsx';
+import {
+  getProviderStatus,
+  changePassword,
+  listSessions,
+  revokeOtherSessions,
+} from '../services/apiService.js';
 
 // Settings — every control here does something real. Nothing is a
 // placeholder: theme flips the app, voice settings feed the browser
 // speech voice, auto-save gates the history save, and Delete all
 // really deletes every saved chat through the backend API.
-function Section({ icon: Icon, title, children }) {
+function Section({ icon: Icon, title, children, id }) {
   return (
-    <section className="border-b border-border px-5 py-6 last:border-b-0">
+    <section id={id} className="scroll-mt-4 border-b border-border px-5 py-6 last:border-b-0">
       <h3 className="flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-text-2">
         <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-accent-soft text-accent">
           <Icon className="h-3.5 w-3.5" />
@@ -86,18 +103,17 @@ export default function SettingsPanel({
   backendOnline,
   conversationCount,
   onDeleteAll,
+  user,
+  onLogout,
+  onNavigate,
 }) {
+  const dialogRef = useDialogA11y(open, onClose);
   const [voices, setVoices] = useState([]);
-
-  // Escape closes the drawer.
+  const [provider, setProvider] = useState(null);
   useEffect(() => {
     if (!open) return;
-    const onKey = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    getProviderStatus().then(setProvider).catch(() => setProvider(null));
+  }, [open]);
 
   // Load the browser's real speech voices (Chrome loads them async).
   useEffect(() => {
@@ -120,6 +136,11 @@ export default function SettingsPanel({
             className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
           />
           <motion.aside
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Settings"
+            tabIndex={-1}
             initial={{ x: 420 }}
             animate={{ x: 0 }}
             exit={{ x: 420 }}
@@ -158,6 +179,15 @@ export default function SettingsPanel({
                     </button>
                   </div>
                 </Row>
+              </Section>
+
+              <Section icon={Plug} title="Integrations" id="settings-integrations">
+                <p className="text-xs leading-relaxed text-text-3">
+                  Every connection in one place, with its real status. Connect or disconnect here,
+                  or jump to the detailed section below. Setup guides live in the project
+                  folder&rsquo;s <span className="font-mono">docs/</span> directory.
+                </p>
+                <IntegrationsPanel onNavigate={onNavigate} />
               </Section>
 
               <Section icon={Mic} title="Voice">
@@ -235,9 +265,18 @@ export default function SettingsPanel({
 
               <Section icon={Brain} title="AI">
                 <div className="space-y-2 text-sm">
-                  <p className="flex justify-between"><span className="text-text-3">Provider</span><span className="text-text">Groq (free tier)</span></p>
-                  <p className="flex justify-between"><span className="text-text-3">Chat model</span><span className="font-mono text-xs text-text">openai/gpt-oss-120b</span></p>
-                  <p className="flex justify-between"><span className="text-text-3">Speech to text</span><span className="font-mono text-xs text-text">whisper-large-v3-turbo</span></p>
+                  <p className="flex justify-between"><span className="text-text-3">Provider</span><span className="text-text">{provider?.label || 'Groq (free tier)'}</span></p>
+                  <p className="flex justify-between">
+                    <span className="text-text-3">Status</span>
+                    <span className={!provider ? 'text-text-3' : provider.degraded ? 'text-red-400' : provider.configured ? 'text-green-400' : 'text-amber-400'}>
+                      {!provider ? 'Checking…' : provider.degraded ? '● Key rejected — check backend/.env' : provider.configured ? '● Configured' : '● Not configured (no API key)'}
+                    </span>
+                  </p>
+                  {provider?.lastError && !provider.degraded && (
+                    <p className="text-xs text-amber-400">Last provider error: {provider.lastError.message}</p>
+                  )}
+                  <p className="flex justify-between"><span className="text-text-3">Chat model</span><span className="font-mono text-xs text-text">{provider?.chatModel || 'openai/gpt-oss-120b'}</span></p>
+                  <p className="flex justify-between"><span className="text-text-3">Speech to text</span><span className="font-mono text-xs text-text">{provider?.transcriptionModel || 'whisper-large-v3-turbo'}</span></p>
                   <p className="flex justify-between"><span className="text-text-3">Spoken replies</span><span className="text-text">Browser voice (free)</span></p>
                   <p className="flex justify-between">
                     <span className="text-text-3">Backend</span>
@@ -274,7 +313,7 @@ export default function SettingsPanel({
                 <AgentTaskHistory refreshKey={open} />
               </Section>
 
-              <Section icon={MessageCircle} title="WhatsApp">
+              <Section icon={MessageCircle} title="WhatsApp" id="settings-whatsapp">
                 <p className="text-xs leading-relaxed text-text-3">
                   Connect WhatsApp Web so the agent can send WhatsApp messages for you — always after
                   your approval on the task card, never on its own. Scan the QR code with your phone.
@@ -282,7 +321,7 @@ export default function SettingsPanel({
                 <WhatsAppSettings />
               </Section>
 
-              <Section icon={Mail} title="Email">
+              <Section icon={Mail} title="Email" id="settings-email">
                 <p className="text-xs leading-relaxed text-text-3">
                   Connect an email account so the agent can send emails for you — always after your
                   approval on the task card, never on its own.
@@ -290,10 +329,41 @@ export default function SettingsPanel({
                 <EmailSettings />
               </Section>
 
+              <Section icon={CalendarDays} title="Calendar, reminders & tasks" id="settings-calendar">
+                <p className="text-xs leading-relaxed text-text-3">
+                  Local reminders and tasks work without Google. Connect Google Calendar to see and
+                  manage events — every change waits for your approval on the exact preview.
+                </p>
+                <CalendarSettings />
+              </Section>
+
+              <Section icon={Camera} title="Instagram" id="settings-instagram">
+                <p className="text-xs leading-relaxed text-text-3">
+                  Connect an Instagram professional account (Business/Creator, linked to a Facebook Page)
+                  for real account/media/insights and approval-gated publishing. Personal accounts cannot
+                  connect — Meta does not support them.
+                </p>
+                <InstagramSettings />
+              </Section>
+
+              <Section icon={Play} title="YouTube" id="settings-youtube">
+                <p className="text-xs leading-relaxed text-text-3">
+                  Connect your YouTube channel for real channel/video/analytics data and approval-gated
+                  uploads and metadata updates.
+                </p>
+                <YouTubeSettings />
+              </Section>
+
+              <Section icon={UserRound} title="Account">
+                <AccountSettings user={user} onLogout={onLogout} />
+              </Section>
+
               <Section icon={Shield} title="Privacy & security">
                 <p className="text-xs leading-relaxed text-text-3">
-                  Your chats are stored in <span className="font-mono">backend/data/history.json</span> on
-                  your own computer only — they are never pushed to GitHub. Your Groq key lives in{' '}
+                  Your chats are stored under your account in <span className="font-mono">backend/data/users/</span> on
+                  your own computer only — they are never pushed to GitHub, and other accounts on this
+                  device cannot see them. Your password is stored hashed (scrypt), never in plain text.
+                  Your Groq key lives in{' '}
                   <span className="font-mono">backend/.env</span> on your computer only. The WhatsApp session
                   lives in <span className="font-mono">backend/data/whatsapp-state.json</span> on your computer
                   only — disconnecting in the WhatsApp section forgets it.
@@ -312,5 +382,136 @@ export default function SettingsPanel({
         </>
       )}
     </AnimatePresence>
+  );
+}
+
+
+// Account section: who is signed in, change password (current
+// password required; other sessions are signed out), session list,
+// log out. Every control calls the real auth API.
+function AccountSettings({ user, onLogout }) {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [sessions, setSessions] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    listSessions().then(setSessions).catch(() => setSessions([]));
+  }, []);
+
+  const inputClass =
+    'w-full rounded-xl border border-border bg-input px-3 py-2 text-sm text-text outline-none placeholder:text-text-3 focus:border-accent';
+
+  const submitPassword = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const data = await changePassword({ currentPassword, newPassword });
+      setCurrentPassword('');
+      setNewPassword('');
+      setMessage(
+        `Password changed.${data.revokedSessions ? ` ${data.revokedSessions} other session(s) signed out.` : ''}`
+      );
+      listSessions().then(setSessions).catch(() => {});
+    } catch (err) {
+      setError(err.message || 'Could not change the password.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-text">
+        {user?.name ? `${user.name} · ` : ''}{user?.email}
+        {user?.isFirstAccount ? <span className="text-text-3"> (primary account on this device)</span> : null}
+      </p>
+
+      <form onSubmit={submitPassword} className="space-y-2.5">
+        <p className="flex items-center gap-2 text-sm font-medium text-text">
+          <KeyRound className="h-4 w-4 text-text-3" /> Change password
+        </p>
+        <input
+          type="password"
+          required
+          value={currentPassword}
+          onChange={(e) => setCurrentPassword(e.target.value)}
+          placeholder="Current password"
+          autoComplete="current-password"
+          aria-label="Current password"
+          className={inputClass}
+        />
+        <input
+          type="password"
+          required
+          minLength={8}
+          value={newPassword}
+          onChange={(e) => setNewPassword(e.target.value)}
+          placeholder="New password (at least 8 characters)"
+          autoComplete="new-password"
+          aria-label="New password"
+          className={inputClass}
+        />
+        {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+        {message && <p className="text-sm text-green-400">{message}</p>}
+        <button
+          type="submit"
+          disabled={busy}
+          className="btn-primary rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
+        >
+          Change password
+        </button>
+      </form>
+
+      <div>
+        <p className="text-sm font-medium text-text">Signed-in sessions</p>
+        {sessions === null ? (
+          <p className="mt-1 text-xs text-text-3">Loading…</p>
+        ) : (
+          <ul className="mt-2 space-y-1.5">
+            {sessions.map((s) => (
+              <li key={s.id} className="flex items-center justify-between gap-3 rounded-xl border border-border bg-panel px-3 py-2 text-xs text-text-2">
+                <span className="min-w-0 truncate">
+                  {s.current ? 'This session' : 'Another session'} · since {new Date(s.createdAt).toLocaleDateString()}
+                </span>
+                <span className="shrink-0 text-text-3">expires {new Date(s.expiresAt).toLocaleDateString()}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {sessions && sessions.length > 1 && (
+          <button
+            type="button"
+            className="mt-2.5 rounded-xl border border-border bg-panel px-4 py-2 text-sm font-medium text-text transition hover:bg-panel-2"
+            onClick={async () => {
+              setError('');
+              try {
+                await revokeOtherSessions();
+                setSessions(await listSessions());
+                setMessage('Other sessions signed out.');
+              } catch (err) {
+                setError(err.message || 'Could not sign out other sessions.');
+              }
+            }}
+          >
+            Sign out other sessions
+          </button>
+        )}
+      </div>
+
+      {onLogout && (
+        <button
+          type="button"
+          onClick={onLogout}
+          className="flex items-center gap-2 rounded-xl border border-border bg-panel px-4 py-2.5 text-sm font-medium text-text transition hover:bg-panel-2"
+        >
+          <LogOut className="h-4 w-4" /> Log out
+        </button>
+      )}
+    </div>
   );
 }

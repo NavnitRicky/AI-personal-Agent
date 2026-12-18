@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { useEffect } from 'react';
+import { useDialogA11y } from '../hooks/useDialogA11y.js';
 import { Mic, Square, X } from 'lucide-react';
 import MarkdownText from './MarkdownText.jsx';
 import VoiceOrb from './VoiceOrb.jsx';
@@ -29,20 +29,18 @@ export default function VoiceView({
   const effectiveStatus = isRecording ? 'listening' : status;
   const busy = isRecording || status === 'speaking' || status === 'thinking';
 
-  // Escape closes the voice screen.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  // Escape closes; focus trapped in the voice screen while open.
+  const dialogRef = useDialogA11y(open, onClose);
 
   return (
     <AnimatePresence>
       {open && (
         <motion.div
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Voice assistant"
+          tabIndex={-1}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}

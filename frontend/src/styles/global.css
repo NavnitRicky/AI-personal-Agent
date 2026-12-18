@@ -58,8 +58,8 @@
   --sidebar: #fafaff;
   --border: #e3e3ef;
   --text: #171724;
-  --text-2: #5b5b70;
-  --text-3: #9a9ab0;
+  --text-2: #4c4c61;
+  --text-3: #62627a; /* Phase 9 contrast: >=4.5:1 on light surfaces */
   --input: #ffffff;
   --bubble-ai: #efeff7;
   --accent-soft: rgb(139 92 246 / 0.12);
@@ -75,7 +75,7 @@
   --border: #23233a;
   --text: #f2f2fa;
   --text-2: #a5a5c0;
-  --text-3: #6d6d8a;
+  --text-3: #9a9ab8; /* Phase 9 contrast: >=4.5:1 on dark surfaces */
   --input: #141424;
   --bubble-ai: #171728;
   --accent-soft: rgb(139 92 246 / 0.16);
@@ -380,4 +380,31 @@ button:disabled {
 .markdown-body hr {
   margin: 0.75em 0;
   border-color: var(--border);
+}
+
+/* Syntax highlighting tokens (Phase 6, codeHighlight.js) */
+.tok-keyword { color: #a78bfa; font-weight: 600; }
+.tok-string { color: #34d399; }
+.tok-comment { color: var(--text-3); font-style: italic; }
+.tok-number { color: #fbbf24; }
+.tok-function { color: #60a5fa; }
+:root .tok-keyword { color: #7c3aed; }
+:root .tok-string { color: #059669; }
+:root .tok-number { color: #d97706; }
+:root .tok-function { color: #2563eb; }
+/* Unified diff viewer (Phase 6) */
+.diff-add { background: rgb(34 197 94 / 0.14); color: var(--text); }
+.diff-remove { background: rgb(239 68 68 / 0.14); color: var(--text); }
+.diff-hunk { color: #60a5fa; }
+.diff-header { color: var(--text-3); font-weight: 600; }
+
+/* Phase 9: respect reduced-motion — animations/transitions become
+   effectively instant instead of moving the interface. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -41,11 +41,21 @@ function speakOne(text, { rate = 1, pitch = 1, voiceName = '' } = {}) {
   });
 }
 
+// Generation counter: stopAudio() bumps it, and the chunk loop
+// checks it between sentences. Without this, stopping cancelled the
+// current sentence but the loop happily spoke the next one.
+let speechGeneration = 0;
+
+export function splitForSpeech(text) {
+  return (text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text]).map((c) => c.trim()).filter(Boolean);
+}
+
 export async function speakWithBrowserVoice(text, options = {}) {
   if (!('speechSynthesis' in window)) {
     throw new Error('Browser speech is not supported in this browser. Try Chrome.');
   }
   if (!text || !text.trim()) return;
+  const generation = ++speechGeneration;
   const synth = window.speechSynthesis;
   // Only cancel if something is actually speaking. Calling cancel()
   // right before speak() is what caused Chrome to fire 'interrupted'
@@ -56,14 +66,14 @@ export async function speakWithBrowserVoice(text, options = {}) {
   }
   // Speak sentence by sentence: Chrome often interrupts one long
   // utterance, but short chunks play through reliably.
-  const chunks = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text];
-  for (const chunk of chunks) {
-    const piece = chunk.trim();
-    if (piece) await speakOne(piece, options);
+  for (const piece of splitForSpeech(text)) {
+    if (generation !== speechGeneration) return; // interrupted
+    await speakOne(piece, options);
   }
 }
 
 export function stopAudio() {
+  speechGeneration += 1; // queued sentences must not resume
   if (currentAudio) {
     currentAudio.pause();
     currentAudio = null;

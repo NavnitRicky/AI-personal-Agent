@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import os from 'node:os';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const API = 'http://localhost:5001';
@@ -47,7 +48,10 @@ async function waitForHttp(url, timeoutMs = 30000) {
 }
 
 function startServer(name, cmd, args, cwd, env = {}) {
-  const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+  // detached: own process group, so cleanup can kill the whole tree.
+  // Killing only the `npm` wrapper left the vite preview child
+  // listening on 4173 and poisoned the next run (Phase 10 finding).
+  const child = spawn(cmd, args, { cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   child.stdout.on('data', () => {});
   child.stderr.on('data', () => {});
   child.on('error', (err) => console.error(`${name} failed to start:`, err.message));
@@ -89,7 +93,14 @@ function agentPanel(page) {
   // composes the message and buffers it instead of delivering it, so
   // the full plan → approve → send flow can run here without
   // credentials or network. WhatsApp stays disconnected in this VM.
-  const backend = startServer('backend', 'node', ['backend/src/server.js'], ROOT, { EMAIL_TRANSPORT: 'stream' });
+  // Phase 3: the app is behind an account. Run the backend against a
+  // throwaway data dir (never the real backend/data) and register
+  // the first-run account through the real UI below.
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mpa-e2e-data-'));
+  const backend = startServer('backend', 'node', ['backend/src/server.js'], ROOT, {
+    EMAIL_TRANSPORT: 'stream',
+    APP_DATA_DIR: dataDir,
+  });
   const preview = startServer('preview', 'npm', ['--prefix', 'frontend', 'run', 'preview', '--', '--port', '4173', '--strictPort'], ROOT);
   let browser;
   try {
@@ -118,8 +129,23 @@ function agentPanel(page) {
       localStorage.setItem('mypersonalai-reply-mode', JSON.stringify('text'));
     });
     await page.goto(UI, { waitUntil: 'domcontentloaded' });
+    // First-run registration (Phase 3): create the account, save the
+    // recovery code screen, then the app loads.
+    await page.getByLabel('Email').waitFor({ timeout: 15000 });
+    await page.getByLabel('Name').fill('E2E User');
+    await page.getByLabel('Email').fill('e2e@example.com');
+    await page.getByLabel('Password').fill('e2e-password-1');
+    await page.getByRole('button', { name: 'Create account' }).click();
+    await page.getByRole('button', { name: /I saved it/ }).waitFor({ timeout: 15000 });
+    check('first-run registration shows recovery code', (await page.textContent('body')).includes('Save your recovery code'));
+    await page.getByRole('button', { name: /I saved it/ }).click();
+    // Phase 9: the app now lands on the Home dashboard, not chat.
+    // Open a new chat from there, then the composer appears.
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().waitFor({ timeout: 15000 });
+    check('app loads on Home dashboard after registration', true);
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
     await page.getByLabel('Type a message').waitFor({ timeout: 15000 });
-    check('app loads with composer', true);
+    check('app loads with composer after registration', true);
 
     // 1. Typed chat round-trips (no usable Groq key here: the
     //    assistant says so honestly in the conversation, and a toast
@@ -286,8 +312,26 @@ function agentPanel(page) {
         new Promise((r) => setTimeout(r, 10000)),
       ]);
     }
-    backend.kill('SIGTERM');
-    preview.kill('SIGTERM');
+    // Stop both servers and WAIT for them: a surviving backend
+    // keeps this script's event loop alive through its stdio pipes
+    // (the run wedges after printing the summary) and poisons the
+    // next run's port check. SIGTERM the process group, escalate
+    // to SIGKILL, and bound the wait either way.
+    for (const child of [backend, preview]) {
+      const exited = new Promise((r) => child.once('exit', r));
+      try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); }
+      const gone = await Promise.race([
+        exited.then(() => true),
+        new Promise((r) => setTimeout(() => r(false), 3000)),
+      ]);
+      if (!gone) {
+        try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+        await Promise.race([exited, new Promise((r) => setTimeout(r, 3000))]);
+      }
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+    }
   }
 
   const failed = results.filter((r) => !r.ok);
@@ -296,6 +340,7 @@ function agentPanel(page) {
     console.log('Failed:', failed.map((f) => f.name).join('; '));
     process.exit(1);
   }
+  process.exit(0);
 })().catch((err) => {
   console.error('E2E FATAL:', err.message);
   process.exit(1);
