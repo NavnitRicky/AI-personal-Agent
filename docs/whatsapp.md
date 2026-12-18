@@ -44,3 +44,89 @@ To disconnect, use **Disconnect** in the same panel. That forgets the session on
 - **Numbers are read from WhatsApp itself.** If a chat's number cannot be read (for example a contact saved without a visible number), the send is reported `uncertain` rather than guessed.
 - **One browser, one session.** The WhatsApp page shares the backend's single Playwright browser with agent research browsing (separate context/page, so research is unaffected), but a send and a research browse never run at the same moment — operations are serialised.
 - **Not tested live in this VM** (no real WhatsApp account, no QR scan possible here): the real QR login, real contact lookup and a real send. Those are the manual Mac steps above. What *is* tested: contact matching/ambiguity, phone validation, draft/edit/approval transitions, duplicate-send prevention, validation failures, and the full approval→send flow against a mocked provider (`backend/tests/whatsapp.test.js`).
+
+## Phase 2 hardening (2026-12-18)
+
+- **Connection state machine** (`backend/src/services/whatsappConnection.js`):
+  statuses are now `disconnected`, `awaiting_qr`, `connected`,
+  `reconnecting`, `session_expired`, `unknown`. "Connected" is only
+  reported while the last positive verification is fresh (45s) — a
+  stale Connected degrades to `unknown` instead of lying.
+- **Auto-reconnect:** when a previously connected session drops, the
+  backend reloads WhatsApp Web up to 5 times with backoff
+  (1s/2s/5s/10s/30s), then stops and says so. Settings → WhatsApp
+  shows the attempt count and next retry, and **Reconnect** resets
+  the budget manually (`POST /api/whatsapp/reconnect`).
+- **Session expiry:** if WhatsApp shows a QR again after a linked
+  session, the status is `session_expired` with re-scan guidance —
+  never a fake Connected, and sends fail with that explanation.
+- **Send history:** every approved send outcome (sent/failed/
+  uncertain, recipient, number, message, timestamp) is recorded per
+  account in `backend/data/users/<id>/send-history.json` and shown in
+  Settings → WhatsApp. Incoming history is **not** read or fabricated
+  — the unofficial integration cannot read it reliably.
+- **Session encrypted at rest:** the Playwright storage state is now
+  AES-256-GCM encrypted (secretStore) in
+  `backend/data/whatsapp-state.enc` (0600). A legacy plaintext
+  `whatsapp-state.json` is still read for restore; after the first
+  successful encrypted save it is renamed to
+  `whatsapp-state.json.pre-encryption.bak` (not silently deleted).
+  **After verifying reconnect works on your Mac, delete that .bak
+  file yourself** — it is a plaintext copy of the old session.
+  Disconnect deletes all three files. Note the limit: Playwright
+  storage state captures cookies/localStorage, not IndexedDB, so
+  restore depends on what WhatsApp Web keeps where — the QR re-scan
+  path remains the fallback and is reported honestly.
+- **Media sending (image/document) is NOT implemented.** The current
+  Playwright selectors cannot attach media and verify the exact file
+  landed in the right chat reliably enough for the approval rules
+  (card showing the file + verified delivery). Shipping it unverified
+  would risk sending the wrong file to the wrong person, so it is a
+  documented limitation, not a hidden gap. Text sending is unchanged.
+
+## Audit: unofficial WhatsApp Web vs official Business Platform
+
+**Current approach (kept, not silently replaced):** Playwright drives
+WhatsApp Web with your personal account, QR-linked like a browser.
+
+- Reliability: depends on WhatsApp Web markup (selectors drift),
+  your phone staying online, and the linked-device session staying
+  valid. Hardening above makes failures visible and recoverable, but
+  cannot make it official-grade.
+- Session security: encrypted at rest now (above); the session is
+  still a full linked-device credential on this machine — anyone
+  with the decrypted state + key file could impersonate the linked
+  browser. Keep `backend/data/` private; Disconnect revokes it.
+- ToS/compliance risk: WhatsApp's terms prohibit unofficial
+  automation/bulk messaging. Occasional personal messages you approve
+  one by one are the intended use here; bulk/automated outreach risks
+  restriction or a ban of your personal number. This app never sends
+  without per-message approval, which limits volume but does not
+  make the method official.
+
+**Official alternative — WhatsApp Business Platform (Cloud API):**
+
+- Requirements: a Meta Business Portfolio + WhatsApp Business
+  Account, a dedicated phone number (not your personal number in
+  normal use; coexistence options exist via some providers), business
+  verification for higher limits, a payment method, and either
+  Meta's Cloud API directly or a Business Solution Provider (BSP).
+  Webhooks must be reachable over HTTPS for delivery/incoming events
+  (a local-only backend would need a tunnel or a small hosted relay).
+- Cost (India, Meta list rates checked 2026-12-18, per delivered
+  message, ex-GST, BSP fees extra): marketing template ≈ ₹0.8631,
+  utility/authentication/service ≈ ₹0.115, first 1,000 service
+  replies per number/month free. Rates change quarterly — verify on
+  Meta's pricing page before budgeting.
+- Template rules: outside the 24-hour customer-service window (which
+  opens when the user messages you), you may only send pre-approved
+  template messages (marketing/utility/authentication) to opted-in
+  users. Free-form personal messages like "Hi, how are you?" to a
+  friend are not what this API is for — it is a business channel,
+  with opt-in, quality ratings, and messaging limits.
+- Recommendation: keep the current approval-gated WhatsApp Web
+  integration for personal use; adopt the Cloud API only if/when
+  MyPersonalAI needs business messaging (notifications to opted-in
+  customers of e.g. PadhaiXpress/RapidStack) on a dedicated number.
+  The provider seam (`whatsappService.js` interface) is where a
+  Cloud API provider would plug in without touching agent/UI.

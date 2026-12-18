@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { MessageSquareText, Mic, Send, Volume2 } from 'lucide-react';
+import { MessageSquareText, Mic, Send, Square, Volume2 } from 'lucide-react';
 import StatusIndicator from './StatusIndicator.jsx';
 import VoiceButton from './VoiceButton.jsx';
 
@@ -21,6 +21,9 @@ export default function Composer({
   setReplyMode,
   handsFree,
   onToggleHandsFree,
+  onStopSpeaking,
+  onStopGenerating,
+  micPermission,
 }) {
   const textareaRef = useRef(null);
 
@@ -117,9 +120,21 @@ export default function Composer({
             <Send className="h-4.5 w-4.5" />
           </button>
         </div>
-        <p className="pt-2 text-center text-[11px] text-text-3">
-          Enter to send · Shift + Enter for a new line · Hold the mic to speak
-        </p>
+        <div className="flex items-center justify-center gap-3 pt-2">
+          {status === 'thinking' && onStopGenerating && (
+            <button type="button" onClick={onStopGenerating} className="flex items-center gap-1.5 rounded-full border border-border bg-panel px-3 py-1 text-xs font-medium text-text-2 transition hover:text-text">
+              <Square className="h-3 w-3" /> Stop generating
+            </button>
+          )}
+          {status === 'speaking' && onStopSpeaking && (
+            <button type="button" onClick={onStopSpeaking} className="flex items-center gap-1.5 rounded-full border border-border bg-panel px-3 py-1 text-xs font-medium text-text-2 transition hover:text-text">
+              <Square className="h-3 w-3" /> Stop speaking
+            </button>
+          )}
+          <p className="text-center text-[11px] text-text-3">
+            Enter to send · Shift + Enter for a new line · {micPermission === 'denied' ? 'Microphone blocked — typing works' : 'Hold the mic to speak'}
+          </p>
+        </div>
       </div>
     </div>
   );

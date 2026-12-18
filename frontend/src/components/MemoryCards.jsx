@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Brain, Check, Pencil, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Brain, Check, Pencil, Trash2, X } from 'lucide-react';
 
 export const CATEGORY_LABELS = {
   personal: 'Personal information',
@@ -144,6 +144,48 @@ export function ForgetCard({ candidates, onRemove, onKeep }) {
         >
           Keep them
         </button>
+      </div>
+    </motion.div>
+  );
+}
+
+
+// Contradiction card: the user stated a different value for something
+// already remembered (approved). The old memory stays until the user
+// explicitly chooses — replace, keep both, or keep the old one.
+export function MemoryConflictCard({ conflict, onResolve }) {
+  const { candidate, existing, reason } = conflict;
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-2 md:px-6"
+    >
+      <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4">
+        <p className="flex items-center gap-2 text-sm font-semibold text-text">
+          <AlertTriangle className="h-4 w-4 text-amber-400" />
+          This differs from what I remember
+        </p>
+        {reason && <p className="mt-1 text-xs text-text-3">{reason}</p>}
+        <div className="mt-3 space-y-2 text-sm leading-relaxed">
+          <p className="text-text-2">
+            <span className="font-medium text-text">Remembered:</span> {existing.memory_key} — {existing.memory_value}
+          </p>
+          <p className="text-text-2">
+            <span className="font-medium text-text">You just said:</span> {candidate.memory_key} — {candidate.memory_value}
+          </p>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" onClick={() => onResolve('replace')} className="flex items-center gap-1.5 rounded-full btn-primary px-3.5 py-1.5 text-xs font-medium text-white transition">
+            <Check className="h-3.5 w-3.5" /> Replace with new
+          </button>
+          <button type="button" onClick={() => onResolve('keep-both')} className="rounded-full border border-border bg-panel px-3.5 py-1.5 text-xs font-medium text-text-2 transition hover:text-text">
+            Keep both
+          </button>
+          <button type="button" onClick={() => onResolve('keep-old')} className="flex items-center gap-1.5 rounded-full border border-border bg-panel px-3.5 py-1.5 text-xs font-medium text-text-2 transition hover:text-text">
+            <X className="h-3.5 w-3.5" /> Keep old
+          </button>
+        </div>
       </div>
     </motion.div>
   );

@@ -9,6 +9,7 @@ import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
+import { highlightCode } from './codeHighlight.js';
 
 // Plain text of a React node tree (for copying a code block).
 function textOf(node) {
@@ -48,7 +49,9 @@ function CodeBlock({ children }) {
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre>{children}</pre>
+      <pre><code>{highlightCode(textOf(children)).map((tok, i) => (
+        <span key={i} className={`tok-${tok.type}`}>{tok.text}</span>
+      ))}</code></pre>
     </div>
   );
 }

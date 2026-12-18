@@ -24,7 +24,7 @@ function TypingIndicator() {
   );
 }
 
-export default function ChatWindow({ messages, status, replyMode, onPrompt, onRegenerate }) {
+export default function ChatWindow({ messages, status, replyMode, onPrompt, onRegenerate, onPlayMessage, speakingIndex }) {
   const scrollRef = useRef(null);
   const nearBottomRef = useRef(true);
 
@@ -69,11 +69,15 @@ export default function ChatWindow({ messages, status, replyMode, onPrompt, onRe
                 createdAt={m.createdAt}
                 isLast={i === lastAssistantIndex}
                 onRegenerate={onRegenerate}
+                failed={Boolean(m.failed)}
+                streaming={Boolean(m.streaming)}
+                isSpeaking={speakingIndex === i}
+                onPlay={onPlayMessage ? () => onPlayMessage(i, m.content) : null}
               />
             </motion.div>
           )
         )}
-        {status === 'thinking' && <TypingIndicator />}
+        {status === 'thinking' && !messages.some((m) => m.streaming) && <TypingIndicator />}
       </div>
     </div>
   );

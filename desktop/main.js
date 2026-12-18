@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog } = require('electron');
+const { app, BrowserWindow, dialog, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -12,7 +12,28 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
+  });
+
+  // Phase 10 hardening: chat/markdown content is untrusted, so the
+  // renderer must never navigate away from the app or open new
+  // windows inside Electron. External http(s) links open in the
+  // user's real browser instead; everything else is denied.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    const allowed =
+      url.startsWith('file://') ||
+      url.startsWith('data:text/html') ||
+      (process.env.NODE_ENV === 'development' &&
+        url.startsWith(process.env.VITE_DEV_URL || 'http://localhost:5173'));
+    if (!allowed) {
+      event.preventDefault();
+      if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    }
   });
 
   const devUrl = process.env.VITE_DEV_URL || 'http://localhost:5173';

@@ -88,9 +88,8 @@ test('getStatus persists the session when it observes a login — regression: co
   const fakeContext = {
     newPage: async () => fakePage,
     // persistSession() calls this — the marker proves the write ran.
-    storageState: async ({ path: outPath }) => {
-      fs.writeFileSync(outPath, JSON.stringify({ marker: 'fake-session' }));
-    },
+    // Phase 2: session is saved encrypted via storageState() object.
+    storageState: async () => ({ marker: 'fake-session' }),
     close: async () => {},
   };
   const fakeBrowser = { newContext: async () => fakeContext };
@@ -98,8 +97,16 @@ test('getStatus persists the session when it observes a login — regression: co
   try {
     const status = await whatsapp.getStatus();
     assert.equal(status.status, 'connected');
-    const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-    assert.equal(saved.marker, 'fake-session');
+    // Phase 2: state is encrypted at rest; plaintext marker must not
+    // appear in the file, and decrypting restores the session object.
+    const encFile = path.join(__dirname, '..', 'data', 'whatsapp-state.enc');
+    const raw = fs.readFileSync(encFile, 'utf8');
+    assert.equal(raw.includes('fake-session'), false);
+    const secretStore = require('../src/services/secretStore');
+    assert.equal(JSON.parse(secretStore.decrypt(raw.trim())).marker, 'fake-session');
+    // Legacy plaintext retired to backup, not silently deleted.
+    assert.equal(fs.existsSync(stateFile), false);
+    assert.equal(fs.existsSync(`${stateFile}.pre-encryption.bak`), true);
   } finally {
     // disconnect() closes the fakes and deletes the state file, then
     // the browser override is cleared so later tests are unaffected.
@@ -147,9 +154,9 @@ test('persistSession throttles repeat writes — regression: every 3s poll rewro
   };
   const fakeContext = {
     newPage: async () => fakePage,
-    storageState: async ({ path: outPath }) => {
+    storageState: async () => {
       writes += 1;
-      fs.writeFileSync(outPath, JSON.stringify({ marker: 'fake-session' }));
+      return { marker: 'fake-session' };
     },
     close: async () => {},
   };
@@ -216,9 +223,8 @@ test('resolveContact finds a contact whose search box appears late — regressio
   };
   const fakeContext = {
     newPage: async () => fakePage,
-    storageState: async ({ path: outPath }) => {
-      fs.writeFileSync(outPath, JSON.stringify({ marker: 'fake-session' }));
-    },
+    // Phase 2: session is saved encrypted via storageState() object.
+    storageState: async () => ({ marker: 'fake-session' }),
     close: async () => {},
   };
   whatsapp.__setBrowserOverride({ newContext: async () => fakeContext });
@@ -666,9 +672,8 @@ test('resolveContact finds NAV by role, waiting for load and results — the rep
   };
   const fakeContext = {
     newPage: async () => fakePage,
-    storageState: async ({ path: outPath }) => {
-      fs.writeFileSync(outPath, JSON.stringify({ marker: 'fake-session' }));
-    },
+    // Phase 2: session is saved encrypted via storageState() object.
+    storageState: async () => ({ marker: 'fake-session' }),
     close: async () => {},
   };
   whatsapp.__setBrowserOverride({ newContext: async () => fakeContext });
@@ -723,9 +728,8 @@ test('missing search box saves diagnostics and names the real reason — never "
   };
   const fakeContext = {
     newPage: async () => fakePage,
-    storageState: async ({ path: outPath }) => {
-      fs.writeFileSync(outPath, JSON.stringify({ marker: 'fake-session' }));
-    },
+    // Phase 2: session is saved encrypted via storageState() object.
+    storageState: async () => ({ marker: 'fake-session' }),
     close: async () => {},
   };
   whatsapp.__setBrowserOverride({ newContext: async () => fakeContext });

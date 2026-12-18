@@ -85,21 +85,40 @@ export default function MemoryManager() {
 
   const handleAdd = async () => {
     if (!newKey.trim() || !newValue.trim()) return;
-    await act(
-      () =>
-        createMemory({
-          category: newCategory,
-          memory_key: newKey.trim(),
-          memory_value: newValue.trim(),
-          importance: newImportance,
-          source: 'user',
-          status: 'approved', // added by the user directly — no approval needed
-        }),
-      'Could not add that memory.'
-    );
+    const payload = {
+      category: newCategory,
+      memory_key: newKey.trim(),
+      memory_value: newValue.trim(),
+      importance: newImportance,
+      source: 'user',
+      status: 'approved', // added by the user directly — no approval needed
+    };
+    try {
+      await createMemory(payload);
+      await refresh();
+    } catch (err) {
+      // Duplicate detection: show the existing one, let the user decide.
+      if (err.status === 409 && err.data?.duplicate) {
+        const dup = err.data.duplicate;
+        if (!window.confirm(`A very similar memory already exists:\n\n"${dup.memory_key} — ${dup.memory_value}"\n\nSave yours anyway?`)) return;
+        await act(() => createMemory({ ...payload, force: true }), 'Could not add that memory.');
+      } else {
+        showToast(err.message || 'Could not add that memory.');
+        return;
+      }
+    }
     setNewKey('');
     setNewValue('');
     setShowAdd(false);
+  };
+
+  const handleDeleteAll = async () => {
+    if (!memories.length) return;
+    if (!window.confirm(`Delete ALL ${memories.length} saved memories?\n\nThis cannot be undone.`)) return;
+    for (const m of memories) {
+      try { await deleteMemory(m.id); } catch { /* keep deleting the rest */ }
+    }
+    await refresh();
   };
 
   const startEdit = (m) => {
@@ -326,6 +345,10 @@ export default function MemoryManager() {
                     <span className="rounded-full bg-panel-2 px-2 py-0.5 text-[11px] text-text-3">
                       {m.importance}
                     </span>
+                    <span className="text-[11px] text-text-3" title={m.source_excerpt || undefined}>
+                      {m.source === 'user' ? 'Added by you' : 'Suggested in chat'}
+                      {m.created_at ? ` · ${new Date(m.created_at).toLocaleDateString()}` : ''}
+                    </span>
                     {m.status === 'pending' ? (
                       <>
                         <span className="rounded-full bg-violet-500/20 px-2 py-0.5 text-[11px] font-medium text-violet-300">
@@ -364,6 +387,16 @@ export default function MemoryManager() {
             </li>
           ))}
         </ul>
+      )}
+
+      {memories.length > 0 && (
+        <button
+          type="button"
+          onClick={handleDeleteAll}
+          className="flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-400 transition hover:bg-red-500/20"
+        >
+          <Trash2 className="h-4 w-4" /> Delete all memories
+        </button>
       )}
 
       {recent.length > 0 && (

@@ -20,7 +20,8 @@
     "build": "vite build",
     "dev": "vite",
     "preview": "vite preview",
-    "test": "node --test tests/approvalDetails.test.js tests/stripMarkdownForSpeech.test.js"
+    "test": "node --test tests/approvalDetails.test.js tests/stripMarkdownForSpeech.test.js tests/sse.test.js tests/audioService.test.js tests/authValidation.test.js tests/plannerUtils.test.js tests/socialApproval.test.js tests/devHighlight.test.js tests/documentUtils.test.js tests/orchestrationUtils.test.js tests/activityUtils.test.js",
+    "test:e2e": "node tests/e2e-text-mode.mjs"
   },
   "type": "module",
   "version": "0.1.0"

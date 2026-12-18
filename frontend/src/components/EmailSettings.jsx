@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Mail, RefreshCw } from 'lucide-react';
-import { getEmailStatus } from '../services/apiService';
+import { disconnectGmailOAuth, getEmailStatus, startGmailOAuth } from '../services/apiService';
 
 // Email connection panel (Settings → Email).
 //
@@ -91,6 +91,33 @@ export default function EmailSettings() {
         </div>
       )}
       {configured && status?.detail && <p className="text-xs text-text-3">{status.detail}</p>}
+      {status && (
+        <p className="text-xs text-text-3">
+          Reading (IMAP {status.imap ? `${status.imap.host}:${status.imap.port}` : ''}):{' '}
+          {status.readingConfigured ? 'configured — open Email in the sidebar to read your inbox.' : 'not configured yet (same app password; enable IMAP in Gmail settings).'}
+        </p>
+      )}
+      {status?.oauth && (
+        <div className="rounded-xl border border-border bg-panel px-3 py-2">
+          <p className="text-xs font-semibold text-text">Gmail OAuth (alternative to app password)</p>
+          <p className="mt-1 text-xs leading-relaxed text-text-2">{status.oauth.detail}</p>
+          {status.oauth.configured && !status.oauth.connected && (
+            <button type="button" className="mt-2 rounded-xl btn-primary px-3 py-1.5 text-sm font-medium text-white shadow transition hover:opacity-90"
+              onClick={async () => {
+                try { window.location.href = await startGmailOAuth(); }
+                catch (err) { setError(err.message); }
+              }}>
+              Connect with Google
+            </button>
+          )}
+          {status.oauth.connected && (
+            <button type="button" className="mt-2 rounded-xl border border-border bg-panel px-3 py-1.5 text-sm font-medium text-text transition hover:bg-panel-2"
+              onClick={async () => { await disconnectGmailOAuth().catch(() => {}); refreshStatus(); }}>
+              Disconnect OAuth
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
