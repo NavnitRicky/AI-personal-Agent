@@ -5,7 +5,14 @@ build/
 .env.local
 # Saved chat history — stays on your own computer, never pushed to GitHub
 # (the repo is public, so history must never be committed).
+# Phase 3: backend/data/ also holds auth.json (password hashes,
+# sessions), users/<id>/ per-account data, and .secret-key — all
+# covered by this one rule; the explicit lines below are belt-and-braces
+# in case the directory rule is ever narrowed.
 backend/data/
+backend/data/auth.json
+backend/data/.secret-key
+backend/data/users/
 *.log
 .DS_Store
 desktop/dist/

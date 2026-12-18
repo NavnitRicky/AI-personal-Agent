@@ -4,9 +4,14 @@
     "cors": "^2.8.5",
     "dotenv": "^17.2.1",
     "express": "^5.1.0",
+    "imapflow": "^2.15.0",
+    "mailparser": "^3.15.5",
+    "mammoth": "^1.13.1",
     "multer": "^2.0.1",
     "nodemailer": "^10.6.5",
-    "playwright": "^1.65.2"
+    "playwright": "^1.65.2",
+    "read-excel-file": "^9.3.29",
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "nodemon": "^3.1.10"
@@ -16,7 +21,7 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "test": "node --test tests/agent.test.js tests/groqClient.test.js tests/persistence.test.js tests/memory-history.test.js tests/planner-repair.test.js tests/whatsapp.test.js tests/email.test.js tests/error-codes.test.js"
+    "test": "node --test tests/agent.test.js tests/groqClient.test.js tests/persistence.test.js tests/memory-history.test.js tests/planner-repair.test.js tests/whatsapp.test.js tests/email.test.js tests/error-codes.test.js tests/phase1.test.js tests/auth.test.js tests/phase2.test.js tests/phase4.test.js tests/phase5.test.js tests/phase6.test.js tests/phase7.test.js tests/phase8.test.js tests/phase9.test.js tests/phase10.test.js"
   },
   "version": "0.1.0"
 }

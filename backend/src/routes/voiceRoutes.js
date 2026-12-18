@@ -7,6 +7,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 
 
 router.post('/transcribe', upload.single('audio'), voiceController.transcribe);
 router.post('/chat', voiceController.chat);
+router.post('/chat/stream', voiceController.chatStream);
 router.post('/speak', voiceController.speak);
 
 module.exports = router;

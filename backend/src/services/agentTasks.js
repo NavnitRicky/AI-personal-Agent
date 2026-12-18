@@ -4,8 +4,16 @@
 // keep working even when Supabase is down. Every transition is also
 // persisted to the Supabase `agent_tasks` table (best-effort — a
 // database failure never breaks a running task; it is recorded on
-// the task instead). Same single-owner pattern as the memory system:
-// OWNER_ID from config/supabase.js until auth exists.
+// the task instead).
+//
+// Phase 3 account isolation: every task carries userId (the account)
+// and supabaseOwnerId (the owner id its row is stored under — the
+// first account inherited the legacy owner id). Controller-facing
+// lookups take userId and return null for another account's task
+// (404, no existence leak). Internal executor lookups stay unscoped
+// because the executor only ever runs a task the controller already
+// authorised. Tasks created without a user (legacy/internal/tests)
+// keep the legacy owner.
 //
 // Statuses: pending → planning → running → completed | failed |
 // cancelled, with awaiting_approval as a pause before any
@@ -40,8 +48,14 @@ function nowIso() {
 
 function publicTask(task) {
   if (!task) return null;
-  const { ...copy } = task;
+  const { supabaseOwnerId, ...copy } = task;
   return copy;
+}
+
+function ownedBy(task, userId) {
+  if (!task) return false;
+  if (!userId) return true; // internal/legacy caller
+  return task.userId === userId;
 }
 
 // --- Supabase persistence (best-effort) ---
@@ -51,7 +65,7 @@ async function persist(task) {
     const db = getSupabase();
     const row = {
       id: task.id,
-      user_id: OWNER_ID,
+      user_id: task.supabaseOwnerId || OWNER_ID,
       instruction: task.instruction,
       execution_plan: task.plan || null,
       status: task.status,
@@ -85,9 +99,11 @@ async function persist(task) {
   }
 }
 
-function createTask(instruction) {
+function createTask(instruction, { userId = null, supabaseOwnerId = null } = {}) {
   const task = {
     id: newId(),
+    userId,
+    supabaseOwnerId: supabaseOwnerId || OWNER_ID,
     instruction: (instruction || '').trim(),
     plan: null,
     status: 'pending',
@@ -112,12 +128,14 @@ function createTask(instruction) {
   return publicTask(task);
 }
 
-function getTask(id) {
-  return publicTask(tasks.get(id) || null);
+function getTask(id, userId) {
+  const task = tasks.get(id) || null;
+  return ownedBy(task, userId) ? publicTask(task) : null;
 }
 
-function listTasks(limit = 20) {
+function listTasks(limit = 20, userId) {
   return [...tasks.values()]
+    .filter((t) => ownedBy(t, userId))
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
     .slice(0, limit)
     .map(publicTask);
@@ -129,15 +147,27 @@ async function loadFromSupabase(limit = 20) {
   if (!isSupabaseConfigured()) return 0;
   try {
     const db = getSupabase();
-    const { data, error } = await db
-      .from('agent_tasks')
-      .select('*')
-      .eq('user_id', OWNER_ID)
-      .order('created_at', { ascending: false })
-      .limit(limit);
-    if (error) throw new Error(error.message);
+    // Load every account's tasks (plus the legacy owner rows, which
+    // belong to the first account). Each row is mapped back to its
+    // account so listings stay isolated after a restart.
+    let ownerIds = [OWNER_ID];
+    try {
+      const store = require('./authStore');
+      ownerIds = [...new Set([OWNER_ID, ...store.listUserOwners().map((u) => u.supabaseOwnerId).filter(Boolean)])];
+    } catch { /* legacy owner only */ }
+    const rows = [];
+    for (const ownerId of ownerIds) {
+      const { data, error } = await db
+        .from('agent_tasks')
+        .select('*')
+        .eq('user_id', ownerId)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (error) throw new Error(error.message);
+      rows.push(...(data || []));
+    }
     let loaded = 0;
-    for (const row of data || []) {
+    for (const row of rows) {
       if (tasks.has(row.id)) continue;
       // A task that was running or planning when the backend stopped
       // can never finish — mark it failed so history is honest. But
@@ -148,8 +178,17 @@ async function loadFromSupabase(limit = 20) {
       const status = row.status === 'running' || row.status === 'planning'
         ? 'failed'
         : row.status;
+      let rowUserId = null;
+      try {
+        const store = require('./authStore');
+        const owner = store.findUserBySupabaseOwnerId(row.user_id)
+          || (row.user_id === OWNER_ID ? store.firstUser() : null);
+        rowUserId = owner ? owner.id : null;
+      } catch { /* unassigned legacy task */ }
       tasks.set(row.id, {
         id: row.id,
+        userId: rowUserId,
+        supabaseOwnerId: row.user_id,
         instruction: row.instruction,
         plan: row.execution_plan,
         status,
@@ -190,17 +229,17 @@ function updateTask(id, patch) {
 
 // A task may only be cancelled while it is still active. Returns the
 // updated task, or null when it cannot be cancelled.
-function cancelTask(id) {
+function cancelTask(id, userId) {
   const task = tasks.get(id);
-  if (!task) return null;
+  if (!ownedBy(task, userId)) return null;
   if (!['pending', 'planning', 'awaiting_approval', 'running'].includes(task.status)) return publicTask(task);
   task.cancelRequested = true;
   return updateTask(id, { status: 'cancelled', errorMessage: 'Cancelled by the user.' });
 }
 
-function approveTask(id) {
+function approveTask(id, userId) {
   const task = tasks.get(id);
-  if (!task || task.status !== 'awaiting_approval') return null;
+  if (!ownedBy(task, userId) || task.status !== 'awaiting_approval') return null;
   return updateTask(id, { status: 'running', approvedAt: nowIso(), approvalRequired: false });
 }
 
@@ -212,9 +251,9 @@ function approveTask(id) {
 // re-resolved before approval, so the user always approves the
 // edited version, never the pre-edit one. Returns the updated task,
 // or null when the task is not awaiting approval.
-function updateTaskDraft(id, { recipient, message, subject }) {
+function updateTaskDraft(id, { recipient, message, subject, cc, bcc }, userId) {
   const task = tasks.get(id);
-  if (!task || task.status !== 'awaiting_approval') return null;
+  if (!ownedBy(task, userId) || task.status !== 'awaiting_approval') return null;
   const cleanRecipient = typeof recipient === 'string' ? recipient.trim() : '';
   const cleanMessage = typeof message === 'string' ? message.trim() : '';
   if (!cleanRecipient || !cleanMessage) return 'invalid';
@@ -231,6 +270,8 @@ function updateTaskDraft(id, { recipient, message, subject }) {
     draft: cleanMessage,
     recipient: cleanRecipient,
     ...(cleanSubject ? { subject: cleanSubject } : {}),
+    ...(cc !== undefined ? { cc: typeof cc === 'string' ? cc.trim() : '' } : {}),
+    ...(bcc !== undefined ? { bcc: typeof bcc === 'string' ? bcc.trim() : '' } : {}),
   };
   delete toolResults.whatsapp_contact;
   delete toolResults.email_contact;
@@ -242,7 +283,7 @@ function updateTaskDraft(id, { recipient, message, subject }) {
       if (s.tool === 'send_email') {
         return {
           ...s,
-          args: { ...(s.args || {}), recipient: cleanRecipient, message: cleanMessage, ...(cleanSubject ? { subject: cleanSubject } : {}) },
+          args: { ...(s.args || {}), recipient: cleanRecipient, message: cleanMessage, ...(cleanSubject ? { subject: cleanSubject } : {}), ...(cc !== undefined ? { cc: typeof cc === 'string' ? cc.trim() : '' } : {}), ...(bcc !== undefined ? { bcc: typeof bcc === 'string' ? bcc.trim() : '' } : {}) },
         };
       }
       return s;
@@ -251,14 +292,30 @@ function updateTaskDraft(id, { recipient, message, subject }) {
   return updateTask(id, { toolResults, steps: syncSteps(task.steps), plan });
 }
 
-function rejectTask(id) {
+function rejectTask(id, userId) {
   const task = tasks.get(id);
-  if (!task || task.status !== 'awaiting_approval') return null;
+  if (!ownedBy(task, userId) || task.status !== 'awaiting_approval') return null;
   return updateTask(id, { status: 'cancelled', errorMessage: 'Rejected by the user — the action was not performed.' });
+}
+
+// First-account claim: in-memory tasks with no account (restored
+// from the legacy owner before registration, or created pre-auth)
+// become the first account's. Returns how many were claimed.
+function claimLegacyTasks(user) {
+  let claimed = 0;
+  for (const task of tasks.values()) {
+    if (!task.userId) {
+      task.userId = user.id;
+      task.supabaseOwnerId = user.supabaseOwnerId || task.supabaseOwnerId;
+      claimed += 1;
+    }
+  }
+  return claimed;
 }
 
 module.exports = {
   STATUSES,
+  claimLegacyTasks,
   createTask,
   getTask,
   listTasks,

@@ -11,6 +11,7 @@ function configured(req, res) {
 async function list(req, res, next) {
   try {
     const memories = await memoryService.listMemories({
+      ownerId: req.user.supabaseOwnerId,
       category: req.query.category || undefined,
       status: req.query.status || undefined,
       search: req.query.search || undefined,
@@ -24,7 +25,7 @@ async function list(req, res, next) {
 
 async function getOne(req, res, next) {
   try {
-    const memory = await memoryService.getMemory(req.params.id);
+    const memory = await memoryService.getMemory(req.params.id, req.user.supabaseOwnerId);
     res.json({ success: true, memory });
   } catch (err) {
     next(err);
@@ -33,7 +34,29 @@ async function getOne(req, res, next) {
 
 async function create(req, res, next) {
   try {
-    const memory = await memoryService.createMemory(req.body || {});
+    const body = req.body || {};
+    // Duplicate detection on save: the same memory twice helps no
+    // one. 409 with the existing memory; the UI confirms and can
+    // re-send with force:true. A contradiction is NOT blocked here
+    // (the user adding it manually is the decision), it is reported.
+    if (!body.force && body.memory_key && body.memory_value) {
+      try {
+        const { classifyCandidate } = require('../services/memoryConflicts');
+        const existing = await memoryService.listMemories({ limit: 200, ownerId: req.user.supabaseOwnerId });
+        const verdict = classifyCandidate(body, existing);
+        if (verdict.type === 'duplicate') {
+          return res.status(409).json({
+            success: false,
+            message: 'A very similar memory already exists.',
+            duplicate: verdict.existing,
+          });
+        }
+      } catch {
+        /* duplicate check is best-effort; creation validates itself */
+      }
+    }
+    const { force, ...rest } = body;
+    const memory = await memoryService.createMemory({ ...rest, ownerId: req.user.supabaseOwnerId });
     res.status(201).json({ success: true, memory });
   } catch (err) {
     next(err);
@@ -42,7 +65,7 @@ async function create(req, res, next) {
 
 async function update(req, res, next) {
   try {
-    const memory = await memoryService.updateMemory(req.params.id, req.body || {});
+    const memory = await memoryService.updateMemory(req.params.id, req.body || {}, req.user.supabaseOwnerId);
     res.json({ success: true, memory });
   } catch (err) {
     next(err);
@@ -51,7 +74,7 @@ async function update(req, res, next) {
 
 async function remove(req, res, next) {
   try {
-    const deleted = await memoryService.deleteMemory(req.params.id);
+    const deleted = await memoryService.deleteMemory(req.params.id, req.user.supabaseOwnerId);
     if (!deleted) {
       const err = new Error('Memory not found.');
       err.status = 404;

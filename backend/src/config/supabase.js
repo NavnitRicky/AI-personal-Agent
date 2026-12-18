@@ -6,11 +6,10 @@
 // or in chat. The frontend reaches memories only through this
 // backend's /api/memory routes.
 //
-// Single-user app: there is no login yet, so every memory belongs to
-// one fixed owner id. When auth is added, replace OWNER_ID with the
-// logged-in user's id (auth.uid()) and the RLS policy in
-// backend/supabase/migrations/001_create_memories.sql already scopes
-// rows to their owner.
+// Phase 3: accounts exist. OWNER_ID is now the LEGACY owner id — the
+// first registered account inherits it (so pre-auth memories/tasks
+// are already theirs), and every later account gets its own owner id
+// (see authService). Queries always filter on the account's owner id.
 const { createClient } = require('@supabase/supabase-js');
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -25,9 +24,12 @@ function isSupabaseConfigured() {
 
 function getSupabase() {
   if (!isSupabaseConfigured()) {
-    throw new Error(
+    const err = new Error(
       'Supabase is not configured. Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to backend/.env — see backend/.env.example and backend/supabase/migrations/001_create_memories.sql.'
     );
+    err.status = 503;
+    err.expose = true; // deliberate setup guidance, safe to show
+    throw err;
   }
   if (!client) {
     client = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {

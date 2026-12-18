@@ -155,11 +155,23 @@ async function settleRedirects(page, timeoutMs = 10000) {
 
 // Open a URL in the browser. Follows redirects; the returned url is
 // the final address after redirecting. Validates the URL first.
+function isTransientNavError(err) {
+  return /timeout|net::ERR_|Navigation failed|Target closed/i.test((err && err.message) || '');
+}
+
 async function openPage(rawUrl) {
   const url = await validateUrl(rawUrl);
   const { context, page } = await newPage();
   try {
-    await page.goto(url, { timeout: NAV_TIMEOUT_MS, waitUntil: 'domcontentloaded' });
+    try {
+      await page.goto(url, { timeout: NAV_TIMEOUT_MS, waitUntil: 'domcontentloaded' });
+    } catch (err) {
+      // Navigation-error recovery: one retry with the lighter
+      // 'commit' wait for transient failures (slow/heavy pages).
+      // SSRF validation already ran; the retry goes to the same URL.
+      if (!isTransientNavError(err)) throw err;
+      await page.goto(url, { timeout: NAV_TIMEOUT_MS, waitUntil: 'commit' });
+    }
     const finalUrl = await settleRedirects(page);
     // The redirect may have started a fresh navigation — wait until
     // that page's DOM is ready before reading it.
@@ -307,10 +319,19 @@ async function searchWebViaRss(query, maxResults = 8) {
 async function searchAndCollect(query, { maxResults = 5, maxPages = 3 } = {}) {
   const { provider, results } = await searchWeb(query, { maxResults });
   const sources = [];
-  for (const r of results.slice(0, maxPages)) {
+  // Recovery: a page that fails to open does not waste its slot —
+  // keep trying further results until maxPages pages opened (capped
+  // attempts so a dead result set cannot loop forever). Failures are
+  // still recorded per source for the report.
+  let openedCount = 0;
+  let attempts = 0;
+  for (const r of results) {
+    if (openedCount >= maxPages || attempts >= maxPages + 3) break;
+    attempts += 1;
     try {
       const opened = await openPage(r.url);
       sources.push({ title: opened.title || r.title, url: opened.url, snippet: r.snippet, text: opened.text });
+      openedCount += 1;
     } catch (err) {
       sources.push({ title: r.title, url: r.url, snippet: r.snippet, text: '', error: err.message });
     }
@@ -329,7 +350,7 @@ async function closeBrowser() {
   browserPromise = null;
 }
 
-module.exports = { openPage, searchWeb, searchAndCollect, closeBrowser, getProxyConfig, rankResults, getLaunchArgs, getBrowser };
+module.exports = { openPage, searchWeb, searchAndCollect, closeBrowser, getProxyConfig, rankResults, getLaunchArgs, getBrowser, isTransientNavError };
 
 // Chromium's sandbox only needs --no-sandbox when the process runs
 // as root (containers/CI), where the sandbox cannot start at all.
