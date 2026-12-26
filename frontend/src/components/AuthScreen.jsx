@@ -82,7 +82,7 @@ export default function AuthScreen({ firstRun, emailResetAvailable, resetToken, 
   const labelClass = 'mb-1.5 block text-sm font-medium text-text';
 
   return (
-    <div className="flex min-h-full items-center justify-center bg-bg px-4 py-10 text-text">
+    <div className="flex min-h-full items-center justify-center px-4 py-10 text-text">
       <div className="w-full max-w-md">
         <div className="mb-6 flex flex-col items-center text-center">
           <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-blue-500 text-white shadow-lg shadow-violet-500/40 ring-1 ring-white/15">

@@ -25,7 +25,7 @@ core app.
       *Expect:* report any high/critical findings to Muse before
       continuing (the VM could not run audit — registry policy).
 - [ ] `npm test` from the project root.
-      *Expect:* backend 309/309 and frontend 50/50 pass.
+      *Expect:* backend 315/315 and frontend 50/50 pass.
 - [ ] Terminal 1: `npm run dev:backend`.
       *Expect:* `Server is listening on http://127.0.0.1:5001`.
 - [ ] Terminal 2: `npm run dev:frontend`, open http://localhost:5173.

@@ -30,7 +30,7 @@ export default function AssistantMessage({ text, createdAt, isLast, onRegenerate
         <Sparkles className="h-4 w-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="max-w-full rounded-3xl rounded-tl-lg border border-border/70 bg-bubble-ai px-4 py-3 text-[15px] leading-relaxed break-words text-text shadow-sm md:max-w-[85%]">
+        <div className="bubble-in max-w-full rounded-3xl rounded-tl-lg border border-border/70 bg-bubble-ai px-4 py-3 text-[15px] leading-relaxed break-words text-text shadow-sm md:max-w-[85%]">
           <MarkdownText text={text} />
           {streaming && <span aria-hidden className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-accent align-text-bottom" />}
         </div>

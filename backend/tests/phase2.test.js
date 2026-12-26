@@ -55,17 +55,26 @@ function rawMessage({ from, to = 'me@example.com', subject, date, body, attachme
 }
 
 let mailboxState;
+// Fixture dates are relative to today: the "summarise today" agent
+// flow filters by the current date, so fixed calendar dates made
+// this suite time-bombed (it broke 8 days after it was written).
+function daysAgo(n) {
+  const d = new Date();
+  d.setHours(9, 0, 0, 0);
+  d.setDate(d.getDate() - n);
+  return d;
+}
 function resetMailbox() {
   mailboxState = {
     moves: [], flagOps: [],
     messages: [
-      { uid: 3, folder: 'INBOX', threadId: 't-1', flags: new Set(), envelope: { from: [{ name: 'Priya', address: 'priya@example.com' }], to: [{ address: 'me@example.com' }], subject: 'Project update', date: new Date('2026-12-18T09:00:00Z'), messageId: '<m3@example.com>' },
+      { uid: 3, folder: 'INBOX', threadId: 't-1', flags: new Set(), envelope: { from: [{ name: 'Priya', address: 'priya@example.com' }], to: [{ address: 'me@example.com' }], subject: 'Project update', date: daysAgo(0), messageId: '<m3@example.com>' },
         bodyStructure: { childNodes: [{ disposition: 'attachment' }] },
-        source: rawMessage({ from: 'Priya <priya@example.com>', subject: 'Project update', date: 'Fri, 18 Dec 2026 09:00:00 +0000', body: 'The project is on track. Please review the attached notes.', attachment: { filename: 'notes.txt', content: 'hello attachment' } }) },
-      { uid: 2, folder: 'INBOX', threadId: 't-1', flags: new Set(['\\Seen']), envelope: { from: [{ name: 'Priya', address: 'priya@example.com' }], to: [{ address: 'me@example.com' }], subject: 'Re: Project update', date: new Date('2026-12-17T09:00:00Z'), messageId: '<m2@example.com>' },
-        bodyStructure: {}, source: rawMessage({ from: 'Priya <priya@example.com>', subject: 'Re: Project update', date: 'Thu, 17 Dec 2026 09:00:00 +0000', body: 'Earlier update.' }) },
-      { uid: 1, folder: 'INBOX', threadId: 't-2', flags: new Set(), envelope: { from: [{ name: 'Spammy', address: 'spam@example.com' }], to: [{ address: 'me@example.com' }], subject: 'Win money', date: new Date('2026-12-16T09:00:00Z'), messageId: '<m1@example.com>' },
-        bodyStructure: {}, source: rawMessage({ from: 'Spammy <spam@example.com>', subject: 'Win money', date: 'Wed, 16 Dec 2026 09:00:00 +0000', body: 'Buy now.' }) },
+        source: rawMessage({ from: 'Priya <priya@example.com>', subject: 'Project update', date: daysAgo(0).toUTCString(), body: 'The project is on track. Please review the attached notes.', attachment: { filename: 'notes.txt', content: 'hello attachment' } }) },
+      { uid: 2, folder: 'INBOX', threadId: 't-1', flags: new Set(['\\Seen']), envelope: { from: [{ name: 'Priya', address: 'priya@example.com' }], to: [{ address: 'me@example.com' }], subject: 'Re: Project update', date: daysAgo(1), messageId: '<m2@example.com>' },
+        bodyStructure: {}, source: rawMessage({ from: 'Priya <priya@example.com>', subject: 'Re: Project update', date: daysAgo(1).toUTCString(), body: 'Earlier update.' }) },
+      { uid: 1, folder: 'INBOX', threadId: 't-2', flags: new Set(), envelope: { from: [{ name: 'Spammy', address: 'spam@example.com' }], to: [{ address: 'me@example.com' }], subject: 'Win money', date: daysAgo(2), messageId: '<m1@example.com>' },
+        bodyStructure: {}, source: rawMessage({ from: 'Spammy <spam@example.com>', subject: 'Win money', date: daysAgo(2).toUTCString(), body: 'Buy now.' }) },
     ],
   };
 }
@@ -235,7 +244,7 @@ test('mailbox search/filter: from, query, unread, since, hasAttachment', async (
   assert.deepEqual((await mailbox.listMessages(primary.id, { from: 'priya@example.com' })).messages.map((m) => m.uid), [3, 2]);
   assert.deepEqual((await mailbox.listMessages(primary.id, { query: 'win money' })).messages.map((m) => m.uid), [1]);
   assert.deepEqual((await mailbox.listMessages(primary.id, { unreadOnly: true })).messages.map((m) => m.uid), [3, 1]);
-  assert.deepEqual((await mailbox.listMessages(primary.id, { since: '2026-12-17' })).messages.map((m) => m.uid), [3, 2]);
+  assert.deepEqual((await mailbox.listMessages(primary.id, { since: (() => { const d = daysAgo(1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })() })).messages.map((m) => m.uid), [3, 2]);
   const withAtt = await mailbox.listMessages(primary.id, { hasAttachment: true });
   assert.deepEqual(withAtt.messages.map((m) => m.uid), [3]);
   assert.equal(withAtt.filteredAfterFetch, true);

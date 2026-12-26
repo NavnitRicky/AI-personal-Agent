@@ -179,7 +179,7 @@ function SidebarContent({
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-expanded={!collapsed}
-          className="hidden rounded-lg p-1.5 text-text-3 transition hover:bg-panel-2 hover:text-text md:block"
+          className="hidden rounded-lg p-2.5 text-text-3 transition hover:bg-panel-2 hover:text-text md:block"
         >
           {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
         </button>
@@ -336,7 +336,7 @@ function SidebarContent({
               onClick={onLogout}
               title="Log out"
               aria-label="Log out"
-              className="shrink-0 rounded-lg p-1.5 text-text-3 transition hover:bg-panel-2 hover:text-text"
+              className="shrink-0 rounded-lg p-2.5 text-text-3 transition hover:bg-panel-2 hover:text-text"
             >
               <LogOut className="h-4 w-4" />
             </button>

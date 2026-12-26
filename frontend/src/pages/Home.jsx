@@ -878,7 +878,7 @@ export default function Home({ user, onLogout }) {
   const aiState = !integrations ? 'unknown' : aiIntegration?.state || 'unknown';
 
   return (
-    <div className="flex h-full bg-bg text-text">
+    <div className="flex h-full text-text">
       <Sidebar
         conversations={searchResults ?? conversations}
         currentId={currentId}
@@ -966,7 +966,7 @@ export default function Home({ user, onLogout }) {
           }}
         />
       ) : (
-      <div className="flex min-w-0 flex-1 flex-col pb-16 md:pb-0">
+      <div className="view-enter flex min-w-0 flex-1 flex-col pb-16 md:pb-0">
         {/* Header */}
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-panel/70 px-3 backdrop-blur md:px-5">
           <button
@@ -987,7 +987,7 @@ export default function Home({ user, onLogout }) {
                   ? `Groq · ${aiIntegration?.account || 'configured'}`
                   : aiState === 'unknown'
                     ? 'Checking AI provider…'
-                    : 'AI provider not configured — see Settings → Integrations'}
+                    : (<>AI provider not configured<span className="hidden sm:inline"> — see Settings → Integrations</span></>)}
             </p>
           </div>
           <button

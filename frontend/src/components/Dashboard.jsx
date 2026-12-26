@@ -31,7 +31,7 @@ function Card({ icon: Icon, title, action, children }) {
   );
 }
 
-const linkCls = 'text-xs font-medium text-accent transition hover:underline';
+const linkCls = '-mr-2 inline-flex min-h-9 items-center rounded-lg px-2 text-xs font-medium text-accent transition hover:bg-accent-soft';
 
 export default function Dashboard({ user, integrations, pendingApprovals, unreadNotifications, onNavigate, onNewChat, onOpenMobile }) {
   const [agenda, setAgenda] = useState(null);
@@ -93,7 +93,7 @@ export default function Dashboard({ user, integrations, pendingApprovals, unread
             type="button"
             onClick={load}
             aria-label="Refresh dashboard"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-panel px-3 py-2 text-sm font-medium text-text transition hover:bg-panel-2"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border bg-panel px-3 py-2 text-sm font-medium text-text transition hover:bg-panel-2"
           >
             <RefreshCw className="h-4 w-4" aria-hidden /> <span className="hidden sm:inline">Refresh</span>
           </button>
@@ -200,7 +200,7 @@ export default function Dashboard({ user, integrations, pendingApprovals, unread
                 <ul className="space-y-2">
                   {integrations.map((i) => (
                     <li key={i.id}>
-                      <button type="button" onClick={() => onNavigate(i.view)} className="flex w-full items-center gap-2.5 rounded-lg px-1 py-1 text-left text-sm transition hover:bg-panel-2">
+                      <button type="button" onClick={() => onNavigate(i.view)} className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm transition hover:bg-panel-2">
                         <StatusDot state={i.state} />
                         <span className="min-w-0 flex-1 truncate text-text">{i.label}</span>
                         <span className="shrink-0 text-xs text-text-3">{integrationState(i.state).label}</span>
@@ -239,7 +239,7 @@ export default function Dashboard({ user, integrations, pendingApprovals, unread
             </div>
           </div>
 
-          <button type="button" onClick={() => onNavigate('chat')} className="inline-flex items-center gap-1.5 text-sm font-medium text-accent transition hover:underline">
+          <button type="button" onClick={() => onNavigate('chat')} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-accent transition hover:bg-accent-soft">
             <MessageSquare className="h-4 w-4" aria-hidden /> Go to chat
           </button>
         </div>

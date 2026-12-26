@@ -9,14 +9,14 @@ tasks, publishes to Instagram/YouTube, edits your code, and works
 with your documents.
 
 **Status (2026-12-18):** feature-complete in code. Backend tests
-309/309, frontend 50/50, E2E 21/21 in the build VM. Features that
+315/315, frontend 50/50, E2E 21/21 in the build VM. Features that
 need real accounts (Groq key, WhatsApp QR, Gmail, Google, Meta,
 Supabase) are built and mock-tested but must be proven live on
 your Mac — the ordered script is
 [`docs/acceptance-checklist.md`](docs/acceptance-checklist.md), and
 the honest per-feature assessment is
 [`docs/completion-report-2026-12-18.md`](docs/completion-report-2026-12-18.md)
-(weighted completion 82%; 48% fully verified without live accounts).
+(weighted completion 85%; 48% fully verified without live accounts).
 
 ## Features
 
@@ -189,7 +189,7 @@ exact recipient/content/action:
 ## Testing
 
 ```bash
-npm test              # backend (309 tests) + frontend (50 tests)
+npm test              # backend (315 tests) + frontend (50 tests)
 npm run test:e2e      # 21 end-to-end checks: real backend + production
                       # build in headless Chromium (build first:
                       # npm run build). Uses a throwaway data dir and
@@ -197,7 +197,7 @@ npm run test:e2e      # 21 end-to-end checks: real backend + production
                       # needed. Web-research checks use the real web.
 ```
 
-Test counts as of 2026-12-18: backend 309/309, frontend 50/50,
+Test counts as of 2026-12-26: backend 315/315, frontend 50/50,
 E2E 21/21. Integration behaviour against real Gmail/WhatsApp/
 Google/Meta/Supabase accounts is mock-tested only — prove it live
 with [`docs/acceptance-checklist.md`](docs/acceptance-checklist.md).
@@ -316,7 +316,7 @@ in your Supabase project when configured.
 - Live-account features (WhatsApp, Gmail, Google Calendar,
   Instagram, YouTube, Supabase memory, real Groq/voice) are built
   and mock-tested; live proof is the acceptance checklist on
-  your Mac. Weighted completion 82% — see the completion report.
+  your Mac. Weighted completion 85% — see the completion report.
 - WhatsApp uses unofficial WhatsApp Web automation (account risk,
   can break when WhatsApp changes its web client). The official
   WhatsApp Business Platform is the supported alternative.

@@ -408,3 +408,97 @@ button:disabled {
     scroll-behavior: auto !important;
   }
 }
+
+/* --- Modern refresh (2026-12-26) ---------------------------------- */
+/* Ambient animated backdrop: two soft accent lights that drift very
+   slowly behind the whole app. Fixed, click-through, and kept faint
+   so text contrast never suffers in either theme. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: -20%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(38rem 26rem at 18% 8%, rgb(139 92 246 / 0.13), transparent 65%),
+    radial-gradient(34rem 24rem at 86% 92%, rgb(59 130 246 / 0.11), transparent 65%);
+  animation: ambient-drift 26s ease-in-out infinite alternate;
+}
+:root:not(.dark) body::before {
+  background:
+    radial-gradient(38rem 26rem at 18% 8%, rgb(139 92 246 / 0.1), transparent 65%),
+    radial-gradient(34rem 24rem at 86% 92%, rgb(59 130 246 / 0.09), transparent 65%);
+}
+@keyframes ambient-drift {
+  from { transform: translate3d(-1.5%, -1%, 0) scale(1); }
+  to { transform: translate3d(1.5%, 1.5%, 0) scale(1.05); }
+}
+#root {
+  position: relative;
+  z-index: 1;
+}
+
+/* Cards feel alive: gentle lift + accent edge on hover (pointer
+   devices only, so touch scrolling never sticks a hover state). */
+.card {
+  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+@media (hover: hover) {
+  .card:hover {
+    transform: translateY(-2px);
+    border-color: rgb(139 92 246 / 0.4);
+  }
+}
+
+/* Every button answers a press; primary buttons glow on hover. */
+button {
+  transition: transform 0.12s ease, opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn-primary {
+  background-size: 160% 100%;
+  background-position: 0% 0;
+  transition: background-position 0.35s ease, box-shadow 0.25s ease, transform 0.12s ease, opacity 0.15s ease;
+}
+.btn-primary:hover:not(:disabled) {
+  opacity: 1;
+  background-position: 90% 0;
+  box-shadow: 0 8px 24px rgb(124 58 237 / 0.35);
+}
+
+/* Inputs: clear focus ring everywhere, and 16px text on phones so
+   iOS Safari never auto-zooms the page when a field is tapped. */
+input, textarea, select {
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+input:focus, textarea:focus, select:focus {
+  border-color: rgb(139 92 246 / 0.6);
+  box-shadow: 0 0 0 3px rgb(139 92 246 / 0.15);
+  outline: none;
+}
+@media (max-width: 767px) {
+  input, textarea, select {
+    font-size: 16px !important;
+  }
+}
+
+/* View entrance: each module fades/rises in instead of snapping. */
+@keyframes view-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.view-enter {
+  animation: view-enter 0.28s ease-out;
+}
+
+/* Chat bubbles pop in gently as they arrive. */
+@keyframes bubble-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.bubble-in {
+  animation: bubble-in 0.24s ease-out;
+}

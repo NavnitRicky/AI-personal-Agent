@@ -41,21 +41,23 @@ Objective assessment at the end of the completion programme
 | 22 | YouTube (Data/Analytics, approval-gated upload) | Built + mocked-tested, awaiting live proof | unaudited API projects get private-locked uploads |
 | 23 | Server TTS endpoint (`/api/voice/speak`, OpenAI) | Partial | real code, no UI caller, needs paid key; UI uses free browser voice |
 | 24 | Semantic/vector memory retrieval | Partial | keyword relevance + dedupe/conflict handling shipped; no embeddings |
-| 25 | Alternative AI providers (OpenAI/Anthropic/Gemini chat) | Not implemented | provider layer exists; only Groq is wired |
+| 25 | Alternative AI providers (OpenAI/Anthropic/Gemini chat) | Built + mocked-tested, awaiting live proof | implemented 2026-12-26 (`backend/src/providers/altProviders.js`, 6 stubbed-fetch tests); select with `AI_PROVIDER` + that provider's key. Transcription: Groq/OpenAI only. Real-key proof pending on Mac |
 
 ## Completion calculation
 
 Formula: `score = (Verified×1.0 + Built-awaiting-live×0.75 + Partial×0.5 + Not-implemented×0) / total`
 
-Counts: Verified 12, Built-awaiting-live 10, Partial 2,
-Not implemented 1, **total 25**.
+Counts (updated 2026-12-26): Verified 12, Built-awaiting-live 11,
+Partial 2, Not implemented 0, **total 25**.
 
-- **Weighted completion: (12 + 7.5 + 1 + 0) / 25 = 20.5 / 25 = 82%**
+- **Weighted completion: (12 + 8.25 + 1 + 0) / 25 = 21.25 / 25 = 85%**
+  (was 82% on 2026-12-18; alternative providers moved from
+  not-implemented to built-awaiting-live-proof)
 - Fully verified in VM: 12/25 = **48%** — the rest is not doubt
   about the code, it is the honest boundary of this environment:
   real accounts, a real microphone, and a real WhatsApp session
   exist only on the Mac.
-- Implemented at all (verified + built + partial): 24/25 = 96%.
+- Implemented at all (verified + built + partial): 25/25 = 100%.
 
 The 0.75 weight for built-awaiting-live reflects that the code,
 tests, error handling and honest not-configured states are done,
@@ -64,7 +66,8 @@ setup issues (redirect URIs, IMAP toggles, QR/session behaviour,
 API audits) that only the acceptance checklist can close. Each
 checklist section passed on the Mac moves that row to Verified and
 the weighted score toward 96% (the remaining gap being the two
-partials and alternative providers, which are product decisions).
+partials, which are product decisions: paid server TTS and
+embedding-based memory).
 
 ## Regression results (Phase 10, VM, 2026-12-18)
 
@@ -122,7 +125,7 @@ partials and alternative providers, which are product decisions).
    are locked private by Google.
 5. Memory/agent-task persistence needs the user's Supabase project
    and migrations; without it memory is honestly unavailable.
-6. No alternative AI providers, no vector memory, server TTS unused.
+6. Alternative providers need a real key to prove live; no vector memory, server TTS unused by the UI (paid key; browser voice is free).
 7. Desktop packaging (dmg/AppImage/nsis config exists) is unproven;
    the app is unsigned, so macOS Gatekeeper will warn.
 8. Backend is loopback-only by design; exposing it remotely needs a

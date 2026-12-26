@@ -104,7 +104,7 @@ export default function Composer({
               autoGrow();
             }}
             onKeyDown={handleKeyDown}
-            placeholder={replyMode === 'voice' ? 'Type a message… the reply will be spoken out loud' : 'Type a message… the reply will be shown as text'}
+            placeholder="Type a message…"
             disabled={isBusy}
             aria-label="Type a message"
             className="max-h-[180px] min-h-[40px] flex-1 resize-none bg-transparent px-1 py-2 text-[15px] leading-relaxed text-text outline-none placeholder:text-text-3 disabled:opacity-50"
